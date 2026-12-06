@@ -1,5 +1,29 @@
 # PLAN.md — Current project state
 
+## P1 quality checkpoint — LiteLLM response typing
+
+- Isolated `uv` baseline on Python 3.13.18 and 3.14.9: 62 tests passed per
+  interpreter, Ruff reported 19 findings, and baseline Pyright reported 5 errors.
+- Narrowed the synchronous non-streaming SDK response type without changing the
+  provider request. Four tests exercise real SDK response objects with stubbed
+  completion for both routes, covering JSON text and missing text.
+- Both interpreters: 11 focused tests and 66 full-suite tests passed (14 warnings
+  per full run); compileall and adapter Ruff/Pyright passed. Global baseline
+  Pyright is down to 3 errors, all in test fixtures; this is not a strict-mode gate.
+- Follow-up: resolved the remaining three diagnostics in the approval and LiteLLM
+  test fixtures. Pyright now reports zero errors on both interpreters under the
+  existing non-strict profile. Both runs: 12 focused tests, 66 full-suite tests
+  (14 warnings), and compileall passed. Global Ruff remains at 19 findings.
+- Targeted lint follow-up: Ruff 19 → 0; no broad formatting or rule changes.
+  Both interpreters passed Ruff, baseline Pyright, compileall, and all 66 tests
+  (14 warnings per run). No live provider calls, CI, or lockfile changes.
+- Separate CI candidate: `.github/workflows/ci.yml` and the unchanged local
+  `uv.lock`. Locked install, compileall, 66 tests, Ruff and baseline Pyright
+  passed on both matrix versions with the pending quality changes. On committed
+  `master` alone, Ruff still reports 19 findings and Pyright 5 errors.
+- Next delivery order, pending publication approval: quality changes first,
+  then the separate CI/lockfile commit and exact-SHA GitHub Actions verification.
+
 ## User documentation — uv quick start
 
 - `README.md` now uses `uv sync` and `uv run` by default; `pip` remains a fallback.
