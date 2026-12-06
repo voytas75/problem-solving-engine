@@ -16,11 +16,12 @@
 
 ### Proposed implementation order and acceptance
 
-1. [Single-writer execution coordination](docs/V1.3_EXECUTION_COORDINATION.md):
+1. [Single-writer execution coordination](docs/V1.3_EXECUTION_COORDINATION.md)
+   (implemented locally for Linux local storage; native Windows not supported):
    one OS lock per local SQLite database and atomic `RECEIVED → ANALYZING` claim.
    Independent-process tests must prove one startup owner, one claim, no worker
    invocation after an unconfirmed claim, and no replay of interrupted execution.
-2. **`ps-engine doctor` (local diagnostics implemented; lock check pending stage 1):**
+2. **`ps-engine doctor` (local diagnostics and Linux lock-state probe implemented):**
    Offline, read-only readiness
    diagnostics for `--mode cli` and `--mode api`. Distinguish `OK`, `WARN`, `FAIL`
    and `SKIP`; show the cause and next action without revealing configuration values.
@@ -30,11 +31,17 @@
    Acceptance: no network, no task/lock/database creation, no configuration writes,
    and no secret disclosure in successful or failed checks. Tests cover a missing
    first-run database, bad schema, and missing API token (API only). Exit nonzero
-   for `FAIL`. Until stage 1, the lock check explicitly reports `SKIP`.
-3. [Typed Tool Registry](docs/V1.3_TYPED_TOOLS.md): one read-only DNS fixture pilot
+   for `FAIL`. The Linux probe reports held locks as `WARN`; it does not reserve
+   ownership for a subsequent start. Other platforms report `SKIP`.
+3. [Typed Tool Registry](docs/V1.3_TYPED_TOOLS.md) (offline pilot implemented):
+   one read-only DNS fixture pilot
    with injected transport, server-side validation and independent result checks.
    Denials and invalid arguments must not reach transport; missing evidence must
    prevent success. Preserve the default profile, `run_process`, API and SQLite schema.
+   The fixture is available only by explicit registry injection. On Linux, two
+   spawned processes shared a SQLite database: one was blocked and the other
+   completed the task with one approval and one transport call. The matrix passed
+   58 tests each on Python 3.13 and 3.14, offline.
 
 ## Current objective
 

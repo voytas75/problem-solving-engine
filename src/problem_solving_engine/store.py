@@ -5,12 +5,15 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-from .models import TaskRecord, utc_now
+from .models import TaskRecord, TaskStatus, utc_now
 
 
 class TaskStore:
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, *, read_only: bool = False):
         self.path = path
+        self.read_only = read_only
+        if read_only:
+            return
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as con:
             con.execute("""
@@ -36,13 +39,37 @@ class TaskStore:
             """)
 
     def _connect(self) -> sqlite3.Connection:
-        con = sqlite3.connect(self.path)
+        con = (sqlite3.connect(self.path.resolve().as_uri() + "?mode=ro", uri=True)
+               if self.read_only else sqlite3.connect(self.path))
         con.row_factory = sqlite3.Row
         return con
 
     def save(self, task: TaskRecord) -> None:
         with self._connect() as con:
             self._write_task(con, task)
+
+    def receive(self, task: TaskRecord) -> None:
+        with self._connect() as con:
+            con.execute(
+                "INSERT INTO tasks(task_id,status,created_at,updated_at,payload) VALUES(?,?,?,?,?)",
+                (task.task_id, task.status.value, task.created_at.isoformat(),
+                 task.updated_at.isoformat(), task.model_dump_json()),
+            )
+
+    def claim(self, task_id: str) -> TaskRecord | None:
+        task = self.get(task_id)
+        if task is None or task.status != TaskStatus.RECEIVED:
+            return None
+        task.status = TaskStatus.ANALYZING
+        task.iteration = 1
+        task.updated_at = utc_now()
+        with self._connect() as con:
+            changed = con.execute(
+                "UPDATE tasks SET status=?, updated_at=?, payload=? WHERE task_id=? AND status=?",
+                (task.status.value, task.updated_at.isoformat(), task.model_dump_json(),
+                 task_id, TaskStatus.RECEIVED.value),
+            ).rowcount
+        return task if changed == 1 else None
 
     def save_interrupted_task(self, task: TaskRecord, reason: str) -> None:
         with self._connect() as con:

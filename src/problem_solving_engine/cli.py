@@ -40,7 +40,19 @@ def main() -> None:
 
         raise SystemExit(run_doctor(args.mode))
     settings = Settings.from_env()
-    store = TaskStore(settings.database_path)
+    if args.command == "run":
+        from .execution_guard import execution_guard
+
+        with execution_guard(settings.database_path) as path:
+            _run(args, settings, TaskStore(path))
+        return
+
+    if not settings.database_path.is_file():
+        if args.command == "list":
+            return
+        print("Task not found.", file=sys.stderr)
+        raise SystemExit(1)
+    store = TaskStore(settings.database_path, read_only=True)
 
     if args.command == "list":
         for item in store.list():
@@ -55,6 +67,7 @@ def main() -> None:
         print(task.model_dump_json(indent=2))
         return
 
+def _run(args: argparse.Namespace, settings: Settings, store: TaskStore) -> None:
     llm = LiteLLMClient(settings)
     try:
         engine = ProblemSolvingEngine(

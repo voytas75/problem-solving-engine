@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 from dotenv import find_dotenv
 
 from .config import Settings
+from .execution_guard import executor_lock_held
 
 
 def _database(path: Path) -> tuple[str, str]:
@@ -137,6 +138,17 @@ def run_doctor(mode: str) -> int:
             report('sqlite', *_database(settings.database_path))
         except (OSError, sqlite3.Error, ValueError):
             report('sqlite', 'FAIL', 'Read failed; check SQLite integrity and file access.')
-    report('executor lock', 'SKIP', 'Single-writer coordination not implemented.')
+        if sys.platform != 'linux':
+            report('executor lock', 'SKIP', 'Execution coordination requires local Linux storage.')
+        else:
+            try:
+                held = executor_lock_held(settings.database_path)
+            except (OSError, RuntimeError, ValueError):
+                report('executor lock', 'FAIL', 'Cannot inspect lock; check path and access.')
+            else:
+                if held:
+                    report('executor lock', 'WARN', 'Executor active; second start blocked.')
+                else:
+                    report('executor lock', 'OK', 'No active executor lock detected at check time.')
     report('Azure connectivity', 'SKIP', 'Offline diagnostics do not contact Azure.')
     return int(failed)

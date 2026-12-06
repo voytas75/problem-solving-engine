@@ -33,11 +33,18 @@ def _captured_text(value: str | bytes | None) -> str:
 
 
 @dataclass(frozen=True)
+class PreparedTool:
+    approval_arguments: str
+    execute: Callable[[], str]
+
+
+@dataclass(frozen=True)
 class ToolSpec:
     name: str
     description: str
     handler: Callable[[dict[str, Any]], str | ToolExecutionResult]
     requires_approval: bool = True
+    prepare: Callable[[dict[str, Any]], PreparedTool] | None = None
 
 
 class ToolRegistry:

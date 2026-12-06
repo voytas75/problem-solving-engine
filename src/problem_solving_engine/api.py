@@ -2,10 +2,13 @@ from __future__ import annotations
 
 import hmac
 import uuid
-from contextlib import asynccontextmanager
+from contextlib import ExitStack, asynccontextmanager
+
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, Header, HTTPException, status
+
+from .execution_guard import execution_guard
 from pydantic import BaseModel
 
 from .config import Settings
@@ -24,14 +27,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     cfg = settings or Settings.from_env()
     if not cfg.agent_api_token:
         raise RuntimeError("PSE_AGENT_API_TOKEN must be configured before starting the agent API.")
-    store = TaskStore(cfg.database_path)
-    service = AgentTaskService(cfg, store)
+    with ExitStack() as startup:
+        path = startup.enter_context(execution_guard(cfg.database_path))
+        store = TaskStore(path)
+        service = AgentTaskService(cfg, store)
+        ownership = startup.pop_all()
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
-        yield
-        service.shutdown()
+        nonlocal started
+        if started:
+            raise RuntimeError("Create a new PSE API application for each startup.")
+        started = True
+        with ownership:
+            try:
+                yield
+            finally:
+                service.shutdown()
 
+    started = False
     app = FastAPI(
         title="Problem Solving Engine Agent API",
         version="1.2.0",

@@ -5,6 +5,7 @@ from contextlib import closing
 import pytest
 
 from problem_solving_engine import cli, doctor
+from problem_solving_engine.execution_guard import execution_guard
 from problem_solving_engine.store import TaskStore
 
 
@@ -34,7 +35,7 @@ def test_cli_readiness_without_database_creation(monkeypatch, tmp_path, capsys, 
     out = capsys.readouterr().out
     assert ('FAIL api token' in out) == (mode == 'api')
     assert 'Database absent' in out and 'SKIP Azure connectivity' in out
-    assert 'SKIP executor lock' in out and 'synthetic-sensitive-marker' not in out
+    assert 'executor lock' in out and 'synthetic-sensitive-marker' not in out
     assert not (tmp_path / 'missing').exists()
 
 
@@ -59,6 +60,18 @@ def test_database_inspection_is_read_only(tmp_path):
     with closing(sqlite3.connect(bad)) as con:
         con.execute('CREATE TABLE tasks(task_id TEXT)')
     assert doctor._database(bad)[0] == 'FAIL'
+
+
+@pytest.mark.skipif(sys.platform != 'linux', reason='Linux execution lock')
+def test_lock_state(monkeypatch, tmp_path, capsys):
+    db = tmp_path / 'state.db'
+    monkeypatch.setenv('PSE_DB_PATH', str(db))
+    with execution_guard(db):
+        assert doctor.run_doctor('cli') == 0
+        assert 'WARN executor lock' in capsys.readouterr().out
+    assert doctor.run_doctor('cli') == 0
+    assert 'OK   executor lock' in capsys.readouterr().out
+    assert not db.exists()
 
 
 def test_bad_provider_not_exposed(monkeypatch, capsys):

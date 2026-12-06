@@ -14,6 +14,10 @@ from .store import TaskStore
 from .tools import ToolExecutionResult, ToolRegistry
 
 
+class TaskClaimUnavailable(RuntimeError):
+    """The task no longer has a claimable state."""
+
+
 class TaskPersistenceError(RuntimeError):
     def __init__(self, task: TaskRecord, initial_error: Exception, write_error: Exception):
         super().__init__("Could not persist terminal task state")
@@ -45,17 +49,20 @@ class ProblemSolvingEngine:
 
     def run(
         self, task_input: TaskInput, task_id: str | None = None,
-        source_agent: str = "unspecified",
+        source_agent: str = "unspecified", *, queued: bool = False,
     ) -> TaskRecord:
         task = TaskRecord(
             task_id=task_id or str(uuid.uuid4()), task_input=task_input,
             source_agent=source_agent,
         )
-        self._save(task)
+        if not queued:
+            self.store.receive(task)
+        claimed = self.store.claim(task.task_id)
+        if claimed is None:
+            raise TaskClaimUnavailable(task.task_id)
+        task = claimed
 
         try:
-            task.iteration = 1
-            self._save(task, TaskStatus.ANALYZING)
             task.analysis = self.llm.complete_json(
                 ANALYSIS_SYSTEM,
                 json.dumps(task_input.model_dump(), ensure_ascii=False),
@@ -115,6 +122,7 @@ class ProblemSolvingEngine:
                 call = step.tool_call
                 try:
                     spec = self.tools.get(call.tool_name)
+                    prepared = spec.prepare(call.arguments) if spec.prepare else None
                     approval_needed = (
                         self.settings.require_approval or spec.requires_approval
                         or call.requires_approval or step.risk.lower() in {"high", "critical"}
@@ -123,7 +131,9 @@ class ProblemSolvingEngine:
                         self._save(task, TaskStatus.AWAITING_APPROVAL)
                         approved = self.approval_callback(
                             task.task_id,
-                            f"{step.description}\nTool: {spec.name}\nArgs: {call.arguments}"
+                            (f"Step: {step.step_id}\nTool: {spec.name}\n"
+                             f"Args: {prepared.approval_arguments}" if prepared else
+                             f"{step.description}\nTool: {spec.name}\nArgs: {call.arguments}")
                         )
                         if not approved:
                             task.step_results.append(StepResult(
@@ -135,7 +145,7 @@ class ProblemSolvingEngine:
                             self.store.save(task)
                             return task
                     self._save(task, TaskStatus.EXECUTING)
-                    result = spec.handler(call.arguments)
+                    result = prepared.execute() if prepared else spec.handler(call.arguments)
                     if isinstance(result, ToolExecutionResult):
                         succeeded = result.success
                         output = result.legacy_output()
@@ -148,7 +158,8 @@ class ProblemSolvingEngine:
                         step_id=step.step_id, tool_name=spec.name,
                         status="SUCCEEDED" if succeeded else "FAILED",
                         output=output, error=error,
-                        evidence=[f"Tool output captured for {step.step_id}"],
+                        evidence=["Matched expected fixture" if prepared else
+                                  f"Tool output captured for {step.step_id}"],
                     ))
                 except Exception as exc:  # tool boundary: record failure before stopping
                     task.step_results.append(StepResult(

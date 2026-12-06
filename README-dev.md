@@ -21,7 +21,12 @@ Local readiness: `ps-engine doctor --mode cli` or `ps-engine doctor --mode api`.
 The command reports `OK`, `WARN`, `FAIL`, or `SKIP` and exits with code 1 on any
 `FAIL`. It does not create a database, run tasks, or verify Azure credentials.
 SQLite inspection does not verify write access and is skipped if sidecars exist.
-The executor lock check is pending single-writer coordination.
+Execution coordination uses a persistent `.executor.lock` file next to the local
+SQLite database on Linux (including WSL on its Linux filesystem). Stop old
+executors before upgrading. Do not remove the lock file. Network filesystems,
+Windows mounts, and native Windows execution are not supported by this guard.
+`doctor` checks the existing lock without creating it. A held lock is normal for
+an active executor but blocks another start. An idle result is only a snapshot.
 
 - `cli.py`, `api.py`, `agent_cli.py`: local CLI, agent REST API, and API client.
 - `engine.py`, `models.py`: planning, execution, validation, and result contracts.

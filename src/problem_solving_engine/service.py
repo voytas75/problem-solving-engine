@@ -25,7 +25,11 @@ class AgentTaskService:
         self.executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="pse-task")
         self._persistence_failures: dict[str, bool] = {}
         self._failure_lock = Lock()
-        self._recover_after_restart()
+        try:
+            self._recover_after_restart()
+        except BaseException:
+            self.shutdown()
+            raise
 
     def _recover_after_restart(self) -> None:
         # Only RECEIVED tasks are safe to replay automatically. Other states may
@@ -48,7 +52,7 @@ class AgentTaskService:
             self._enqueue(task.task_input, task.task_id, task.source_agent)
 
     def submit(self, task_input: TaskInput, task_id: str, source_agent: str = "unspecified") -> None:
-        self.store.save(TaskRecord(
+        self.store.receive(TaskRecord(
             task_id=task_id, task_input=task_input, source_agent=source_agent,
             status=TaskStatus.RECEIVED,
         ))
@@ -86,7 +90,7 @@ class AgentTaskService:
                 ),
                 approval_callback=self.approvals.request,
             )
-            engine.run(task_input, task_id=task_id, source_agent=source_agent)
+            engine.run(task_input, task_id=task_id, source_agent=source_agent, queued=True)
         finally:
             llm.close()
 
@@ -94,4 +98,4 @@ class AgentTaskService:
         return self.store.get(task_id)
 
     def shutdown(self) -> None:
-        self.executor.shutdown(wait=False, cancel_futures=False)
+        self.executor.shutdown(wait=True, cancel_futures=False)
