@@ -1,0 +1,53 @@
+# PSE — ocena bezpieczeństwa i niezawodności
+
+**Podstawa:** `07495846152067238220ba894721d21cb281eaca`, lokalny `master` zgodny z `origin/master` w chwili audytu. Badano śledzone pliki, bez lokalnego `.env`, na kopii `git archive`. Ocena dotyczy PSE 1.2.0; nie potwierdza gotowości produkcyjnej. Model, treść zadań, wyniki narzędzi i zewnętrzne dane nie są źródłem uprawnień. Analiza nie zawiera prób wykonania nieautoryzowanego kodu ani instrukcji wykorzystania wykrytych słabości.
+
+## Ustalenia i regresje do dodania
+
+### S1. Ogólny proces i interpretery — potwierdzone w kodzie, P0
+
+`config.py:61–66` domyślnie dopuszcza `pwsh`, `python`, `python3`. `tools.py:80–112` ogranicza nazwę i liczbę argumentów, ale nie ich semantykę. `shell=False` zapobiega interpretacji przez powłokę pośrednią, nie ogranicza samego interpretera. `engine.py` wymaga zatwierdzenia `run_process`, nawet przy wyłączonej globalnej regule; nie potwierdzono obejścia tej bramki. Jednak błędnie zatwierdzona propozycja może wykonywać kod z uprawnieniami PSE. Rozwiązanie: przenieść zwykłe zadania na operacje o zamkniętym schemacie i stałym sposobie wykonania; zachować zgodność legacy, ale odseparować ją od profilu kontrolowanego. **Regresja:** niedozwolony typ operacji/argument odrzucony przed approval i przed wywołaniem transportu procesowego; test ze atrapą, bez wykonywania niedozwolonych poleceń.
+
+### S2. Odczyt danych i dziedziczenie uprawnień — potwierdzony brak granicy w kodzie, P0
+
+`tools.py:69–78` sprawdza rozwiązaną ścieżkę pod katalogiem roboczym i rozmiar, ale nie klasyfikuje plików zawierających sekrety. Ustawienie katalogu roboczego na katalog projektu obejmuje też jego konfigurację lokalną, jeśli tam leży; `.gitignore` nie reguluje dostępu w runtime. Wyniki trafiają do migawki i mogą trafić do modelu przy walidacji. Podproces dziedziczy środowisko PSE, bo nie otrzymuje osobnego `env`. Ryzyko dostępu do sekretów zależy od wdrożenia i uprawnień konta, nie testowano na rzeczywistych sekretach. Osobny katalog danych wejściowych, pozytywna lista zasobów, kontrola otwarcia pliku odporna na zmianę ścieżki, minimalne środowisko procesu. **Regresja:** plik testowy oznaczony jako wrażliwy nie trafia do wyniku, logu ani atrapy modelu; test zwykłego pliku i zmiany ścieżki pomiędzy sprawdzeniem a odczytem.
+
+### S3. Zatwierdzanie — potwierdzona jednokrotność decyzji; ograniczona wiarygodność tożsamości, P0/P1
+
+`store.py:decide_approval` warunkowo aktualizuje wyłącznie `PENDING`; świeża próba z dwiema niezależnymi sesjami SQLite wykazała jednego zwycięzcę. `approval.py:request` czeka na losowy identyfikator, z limitem zegara monotonicznego; po przekroczeniu limitu odmawia wykonania. `api.py` przy decyzji sprawdza istnienie i stan, lecz nie utrwalony deadline ani aktualność kroku. Graniczny wyścig może zatem pozostawić w bazie `APPROVED`, choć czekający wątek zwróci odmowę. To wniosek z kodu, nie potwierdzone wykonanie po terminie. Zgoda jest związana z zadaniem i opisem tekstowym, nie z typowanym `step_id` i niezmiennym zestawem parametrów. Restart unieważnia oczekujące zgody w tej samej transakcji co zadanie, ale nie koordynuje żywych instancji. Wprowadzić po stronie zaufanego kodu serwerowe wygaśnięcie i związanie decyzji z konkretną operacją, parametrami oraz krokiem. Utrwalenie dodatkowych danych wymaga osobnej decyzji o schemacie. **Regresja:** dwa równoczesne głosy, decyzja w chwili wygaśnięcia z kontrolowanym zegarem, niezgodność krok/parametry i restart. Odpowiedź API nie może potwierdzać decyzji, której silnik nie uzna.
+
+### S4. SQLite i współbieżność — reprodukcja, P0/P1
+
+Jednorazowej i powtarzalnej odmowie COMMIT, atomowości jednego zadania, kolejności skanowania i rekordom poza dawnym limitem odpowiadają testy `test_persistence_failure.py`. Przy trwałej awarii zapis może zostać na `EXECUTING`; szczegóły zadania w procesie API mogą zwrócić 503, lista nadal pokazuje ostatnią migawkę. Sygnał 503 jest lokalny, nieograniczony liczbowo i ginie po restarcie; po udanym odzyskaniu `FAILED` może mieć tylko ogólny komunikat. Osobny test na wspólnej bazie z dwoma instancjami usługi i atrapą workera wykazał dwukrotne przyjęcie tego samego `RECEIVED`. Nie badano osobnych procesów ani rzeczywistych efektów, ale SQLite nie zapewnia tu rezerwacji zadania. Druga instancja może również potraktować pracę pierwszej jako przerwaną (wniosek z kodu). Wybrać i egzekwować pojedynczego właściciela bazy przy starcie; nie obiecywać exactly-once. Rozproszona rezerwacja/lease tylko przy rzeczywistej potrzebie. **Regresja:** dwie instancje, jeden wykonawca; restart nie odtwarza rozpoczętej pracy; odczyt świeżym połączeniem po błędzie COMMIT. Nie utożsamiać atomowości jednej transakcji z atomowością startu całej usługi.
+
+### S5. REST API i przeciążenie — potwierdzone granice, P0/P1
+
+`api.py` domyślnie nasłuchuje na loopback, porównuje bearer przez `hmac.compare_digest`, wymaga tokenu do endpointów zadań i zgód, a listy ogranicza do 200. Jeden token może zgłaszać, czytać i zatwierdzać; `source_agent` i `decided_by` pochodzą z żądania, więc nie dowodzą tożsamości. To nie jest luka między rolami, jeśli wszyscy posiadacze tokenu są jednym zaufanym operatorem; staje się problemem, gdy ten sam sekret dostaje agent, którego operacje miały wymagać niezależnej zgody. `models.py` ogranicza część pól tekstowych, nie cały rozmiar żądania ani długość list; `service.py` ma cztery wątki, ale bez ograniczenia przyjętej kolejki, a oczekiwanie na approval zajmuje wątek. Nawet poprawnie uwierzytelniony wadliwy klient może zająć zasoby; scenariusz wydajnościowy nie był mierzony. **Rozwiązanie/test:** rozdzielić uprawnienia nadawcy i zatwierdzającego; odrzucać obce zadania i decyzje; dodać limit treści i przyjętej kolejki, potwierdzić odmowę nadmiaru oraz brak osieroconego `RECEIVED` po odrzuceniu. `429`/`503` i zmiana uprawnień wymagają analizy klienta oraz etapowej migracji.
+
+### S6. Efekt operacji a wynik modelu — potwierdzone w kodzie i testach, P1
+
+`engine.py` zatrzymuje się po błędzie narzędzia; testy odtwarzają błędy kodu wyjścia, timeout i rozwiązanie po odczycie SQLite. Sukces narzędzia i `Validation.passed` nie dowodzą warunku końcowego: sukcesy etapów, opis kryteriów i pozytywna ocena modelu nie są niezależnym pomiarem efektu. Dodać weryfikator właściwy dla operacji; brak dowodu nie może potwierdzać zmiany stanu. **Regresja:** kod 0 i pozytywna odpowiedź modelu przy niespełnionej postkondycji nie mogą dać `COMPLETED` dla operacji wymagającej weryfikacji. Zachować dotychczasowy kształt `StepResult` do czasu decyzji o wersjonowaniu.
+
+### S7. Budżety wykonania — potwierdzone ograniczenia i hipotezy, P1
+
+Limit 120 s dotyczy konkretnego procesu; `capture_output=True` zbiera pełny stdout/stderr przed obcięciem zapisywanego tekstu do 20 000 znaków. Limit wejścia pliku nie jest limitem całego zadania. Nie wykazano limitu pamięci procesu potomnego ani całego drzewa, limitu kroków lub łącznego czasu zadania. Skutek: niekontrolowana pamięć i blokada workerów przy dużym wyniku. Sprzątanie potomków po timeout wymaga osobnych prób na wspieranych platformach. **Rozwiązanie/test:** liczyć bajty w trakcie odbioru obu strumieni, stosować limit całego zadania i nadzorować grupę procesów; bezpieczne lokalne atrapy mają sprawdzić nadmiar wyjścia, niekończący się strumień i sprzątanie bez pozostawionych workerów.
+
+### S8. LiteLLM — potwierdzona integracja offline, P1
+
+Na rzeczywistym `litellm==1.112.2` i `openai==3.65.0`, z atrapą HTTP, obie trasy przeszły po cztery przypadki: poprawny JSON, błędny JSON, niezgodny schemat i HTTP 401. Potwierdzono trasowanie, osobne ustawienia API key, parametr JSON i timeout. Nie weryfikowano konfiguracji rzeczywistych wdrożeń, limitów modeli, Entra i strategii ponowień. `llm.py` sprawdza prefiks trasy oraz obecność endpointu, ale nie zatwierdzony zakres adresu; modyfikacja zaufanej konfiguracji nie jest zdalną podatnością sama w sobie. **Regresja:** dołączyć test transportowy do repozytorium, przypadki timeout/429 i sprawdzenie, że błąd zawierający syntetyczny sekret nie jest ujawniany. Bez zmiany dostawcy i bez połączeń Azure.
+
+### S9. Obsługa wyjątków i audyt — stwierdzenie kodowe, P1
+
+`service.py:_run` inicjalizuje klienta przed wejściem do `try`; błąd konfiguracji klienta może pozostawić `RECEIVED`. Callback obserwuje `Future`, lecz błędy inne niż `TaskPersistenceError` tylko rejestruje. `llm.py` i `engine.py` składają część komunikatów z surowego tekstu wyjątków; zapis/przekazanie danych wrażliwych zależy od zawartości błędu i nie zostało wykazane na rzeczywistych danych. Dodać walidację konfiguracji przed przyjęciem pracy, stabilne kody błędów i redagowanie danych. **Regresja:** wadliwa konfiguracja nie pozostawia przyjętej pracy bez jasnego stanu; syntetyczny znacznik sekretu nie pojawia się w GET ani w logu. Rejestrować identyfikatory zadania, kroku, decyzji i jej źródła, bez surowych sekretów.
+
+### S10. Jakość dostawy — potwierdzone pomiarem, P1
+
+- Python **3.13.18** i **3.14.9**, świeże `.[dev,azure-entra]`: po **40 testów**; `compileall src tests` poprawny na obu. Osobno: po 8 prób transportowych i próby współbieżności. Nie sumować tych samych testów jako unikalnych przypadków.
+- Ruff **0.17.6**, dokładny zakres `src tests`: **18** — `E501` ×8, `UP017` ×3, `F401` ×2, `I001` ×2, `UP035`, `E402`, `UP037` po jednym. Polecenie `ruff check .` w kopii po instalacji objęło również wygenerowany katalog budowania; nie należy używać tej liczby jako wyniku kodu źródłowego.
+- Pyright **1.1.414** w trybie domyślnym, z opcjonalnym Azure Identity: **5** — `llm.py:122` dwie gałęzie typu odpowiedzi bez `choices`; `test_approval.py:9,11` brak zawężenia `None`; `test_litellm_client.py:49` dynamiczny atrybut `ModuleType`. Nie jest to pomiar strict.
+- Brak śledzonych plików `.github` w badanym commicie; zewnętrznego CI nie weryfikowano. Wszystkie pozycje z lokalizacjami, wersje i logi: `~/.hermes/artifacts/pse-v13-assessment/0749584/{3.13,3.14}/`.
+- Kolejność: zawęzić typ odpowiedzi na granicy SDK i dopisać regresję nieobsługiwanej odpowiedzi, poprawić typy atrap/asercji, potem usunąć naruszenia Ruff w osobnej zmianie bez formatowania całego repo. Dopiero wtedy włączyć wymagane bramki w CI. Brak CI nie jest sam w sobie podatnością.
+
+## Granice dowodów
+
+Nie badano natywnego Windows/PowerShell, rzeczywistego ruchu Azure/Entra/M365, wieloprocesowych blokad, odporności na awarię zasilania ani granic pamięci w produkcji. Próba dwóch usług użyła osobnych instancji i połączeń w jednym procesie. Potwierdzone wnioski kodowe nie są deklaracją wykorzystania podatności w rzeczywistym wdrożeniu. Plan zmian: [V1.3_ROADMAP.md](V1.3_ROADMAP.md).

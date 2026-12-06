@@ -1,5 +1,30 @@
 # PLAN.md — Current project state
 
+## Current checkpoint — v1.3 assessment
+
+- Audited `master` at `0749584`, confirmed equal to `origin/master`. The previous
+  SQLite/API recovery work is already committed and pushed; earlier checkpoints
+  below describe historical states.
+- Fresh offline checks on Python 3.13.18 and 3.14.9: 40 pytest cases per interpreter,
+  compileall and both mocked HTTP transport routes passed. Ruff reports 18 source/test
+  violations and Pyright 5 diagnostics. Two service instances admitted the same
+  `RECEIVED` record in a probe with fake workers.
+- [Security assessment](docs/SECURITY_ASSESSMENT.md) owns findings and evidence;
+  [v1.3 roadmap](docs/V1.3_ROADMAP.md) owns proposed priorities and acceptance criteria.
+  The order below supersedes the initial roadmap sequence. Separate approval is
+  required for each implementation slice; this checkpoint changes no runtime or CI.
+
+### Proposed implementation order and acceptance
+
+1. [Single-writer execution coordination](docs/V1.3_EXECUTION_COORDINATION.md):
+   one OS lock per local SQLite database and atomic `RECEIVED → ANALYZING` claim.
+   Independent-process tests must prove one startup owner, one claim, no worker
+   invocation after an unconfirmed claim, and no replay of interrupted execution.
+2. [Typed Tool Registry](docs/V1.3_TYPED_TOOLS.md): one read-only DNS fixture pilot
+   with injected transport, server-side validation and independent result checks.
+   Denials and invalid arguments must not reach transport; missing evidence must
+   prevent success. Preserve the default profile, `run_process`, API and SQLite schema.
+
 ## Current objective
 
 Develop a reliable, Azure-backed Problem Solving Engine using LiteLLM as the provider abstraction, with a controlled
@@ -221,10 +246,10 @@ and on success (worker reads committed `FAILED` for the interrupted task).
   The task-detail HTTP 503 is process-local; listings still show persisted snapshots.
   Recovery is atomic per task, not across startup, and loads all active records in memory.
 
-## Next bounded work item (proposed, not approved)
+## Previous local delivery decision (completed)
 
-On separate owner approval, commit the reviewed SQLite/API changes, regression tests
-and documentation locally. Do not publish or extend runtime behavior in that commit.
+SQLite/API changes, regression tests and documentation were committed and pushed
+as `0749584`. The current implementation order is defined in the checkpoint above.
 
 ## Deferred provider and recovery work
 
