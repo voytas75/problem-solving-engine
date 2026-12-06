@@ -60,6 +60,15 @@ python -m compileall -q src
 Do not make live model-provider requests during routine tests. Mock the LiteLLM SDK boundary.
 A live provider smoke test requires explicit owner approval and a configured deployment.
 
+## Language in source code
+
+- Use English for source-authored text: comments, docstrings, prompts, CLI messages,
+  errors, logs, and report labels. Preserve user input, tool output, and model responses
+  in their original language.
+- Before changing existing text, check whether clients or tests depend on its exact
+  wording. Treat prompt translation as a behavior change and verify it separately.
+- Do not rewrite historical reports in SQLite as part of a source-language change.
+
 ## Model-provider rules
 
 - Use LiteLLM as the existing provider abstraction; do not write custom HTTP clients or provider routers.

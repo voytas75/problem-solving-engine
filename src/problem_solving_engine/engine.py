@@ -71,7 +71,7 @@ class ProblemSolvingEngine:
             if task.analysis.missing_information:
                 self._save(task, TaskStatus.NEEDS_INPUT)
                 task.final_report = (
-                    "Brakuje danych wymaganych do rzetelnej analizy:\n- "
+                    "Information required for analysis is missing:\n- "
                     + "\n- ".join(task.analysis.missing_information)
                 )
                 self.store.save(task)
@@ -90,13 +90,13 @@ class ProblemSolvingEngine:
             )
             if not task.plan.steps:
                 self._save(task, TaskStatus.FAILED)
-                task.final_report = "Plan nie zawiera żadnych kroków; odmowa uznania zadania za wykonane."
+                task.final_report = "The plan has no steps; the task cannot be marked complete."
                 self.store.save(task)
                 return task
 
             if task.plan.requires_human_input:
                 self._save(task, TaskStatus.NEEDS_INPUT)
-                task.final_report = "Wymagane dane lub decyzja człowieka:\n- " + "\n- ".join(
+                task.final_report = "Human input or a decision is required:\n- " + "\n- ".join(
                     task.plan.questions
                 )
                 self.store.save(task)
@@ -107,13 +107,13 @@ class ProblemSolvingEngine:
                 if step.tool_call is None:
                     task.step_results.append(StepResult(
                         step_id=step.step_id, status="NEEDS_HUMAN",
-                        output="Krok nie zawiera wywołania narzędzia; wymaga działania ręcznego."
+                        output="The step has no tool call and requires manual action."
                     ))
                     self._save(task, TaskStatus.NEEDS_INPUT)
                     task.final_report = (
-                        "Wymagane działanie człowieka: "
+                        "Manual action required: "
                         + step.description
-                        + "\\nWarunek sukcesu: "
+                        + "\\nSuccess condition: "
                         + step.success_condition
                     )
                     self.store.save(task)
@@ -141,7 +141,7 @@ class ProblemSolvingEngine:
                                 status="REJECTED", error="Approval denied or not provided."
                             ))
                             self._save(task, TaskStatus.FAILED)
-                            task.final_report = "Przerwano: operacja nie uzyskała zatwierdzenia."
+                            task.final_report = "Stopped: the operation was not approved."
                             self.store.save(task)
                             return task
                     self._save(task, TaskStatus.EXECUTING)
@@ -204,7 +204,7 @@ class ProblemSolvingEngine:
             return task
         except Exception as exc:
             task.error = f"{type(exc).__name__}: {exc}"
-            task.final_report = f"Zadanie zakończone błędem technicznym: {task.error}"
+            task.final_report = f"The task ended with a technical error: {task.error}"
             try:
                 self._save(task, TaskStatus.FAILED)
             except Exception as write_error:
@@ -226,11 +226,11 @@ class ProblemSolvingEngine:
                     _Review,
                     model=self.settings.escalation_model,
                 )
-                task.final_report = "Eskalacja / niezależny przegląd:\n" + review.review
+                task.final_report = "Escalation / independent review:\n" + review.review
                 self._save(task, TaskStatus.ESCALATED)
                 return
             except Exception as exc:
-                task.error = f"Eskalacja nie powiodła się: {exc}"
+                task.error = f"Escalation failed: {exc}"
         self._save(task, TaskStatus.FAILED)
         task.final_report = self._build_report(task)
 
@@ -239,10 +239,10 @@ class ProblemSolvingEngine:
         validation = task.validation
         lines = [
             f"Status: {task.status.value}",
-            f"Zadanie: {task.task_input.problem}",
-            f"Iteracja: {task.iteration}",
+            f"Task: {task.task_input.problem}",
+            f"Iteration: {task.iteration}",
             "",
-            "Wyniki kroków:",
+            "Step results:",
         ]
         lines.extend(
             f"- {r.step_id}: {r.status} — {r.error or r.output}"
@@ -251,10 +251,10 @@ class ProblemSolvingEngine:
         if validation:
             lines += [
                 "",
-                f"Walidacja: {'PASS' if validation.passed else 'FAIL'}",
-                f"Uzasadnienie: {validation.rationale}",
-                "Potwierdzone: " + "; ".join(validation.verified_criteria),
-                "Niepotwierdzone: " + "; ".join(validation.unverified_criteria),
+                f"Validation: {'PASS' if validation.passed else 'FAIL'}",
+                f"Rationale: {validation.rationale}",
+                "Verified: " + "; ".join(validation.verified_criteria),
+                "Unverified: " + "; ".join(validation.unverified_criteria),
             ]
         return "\n".join(lines)
 

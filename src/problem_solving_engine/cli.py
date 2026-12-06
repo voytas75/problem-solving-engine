@@ -12,9 +12,9 @@ from .tools import build_default_registry
 
 
 def _approval(_task_id: str, prompt: str) -> bool:
-    print("\nWYMAGANE ZATWIERDZENIE OPERACJI")
+    print("\nOPERATION APPROVAL REQUIRED")
     print(prompt)
-    answer = input("Wykonać? Wpisz dokładnie 'yes': ").strip()
+    answer = input("Proceed? Type exactly 'yes': ").strip()
     return answer == "yes"
 
 
