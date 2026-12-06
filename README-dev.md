@@ -41,6 +41,10 @@ Set a dedicated high-entropy `PSE_AGENT_API_TOKEN` before running `ps-api`. The 
 - `GET /health` — health check; no bearer token required.
 - `POST /v1/tasks` — submit a background task (`202` confirms receipt, not success).
 - `GET /v1/tasks` and `GET /v1/tasks/{task_id}` — list tasks or inspect a result.
+- `GET /v1/tasks/{task_id}` can return `503` with `detail.code=TASK_PERSISTENCE_UNCONFIRMED`,
+  `task_id`, and `execution_failed`. This means the worker could not confirm the terminal
+  write, not that the task is still running or safe to resubmit. The signal is process-local;
+  the task list still reflects the last persisted SQLite snapshot.
 - `GET /v1/approvals` and `POST /v1/approvals/{approval_id}/decision` — inspect or decide approvals; `decided_by` records the approver.
 
-For request examples and agent integration, see [agent_skill/SKILL.md](agent_skill/SKILL.md). On restart, the service can replay `RECEIVED` tasks; it marks interrupted tasks `FAILED` instead of repeating operations whose effects are unknown. A terminal SQLite write failure can leave a stale task status visible via the API; see [PLAN.md](PLAN.md) for the reproduced scenario.
+For request examples and agent integration, see [agent_skill/SKILL.md](agent_skill/SKILL.md). On restart, the service can replay `RECEIVED` tasks; it marks interrupted tasks `FAILED` instead of repeating operations whose effects are unknown.

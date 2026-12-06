@@ -41,20 +41,29 @@ class TaskStore:
         return con
 
     def save(self, task: TaskRecord) -> None:
+        with self._connect() as con:
+            self._write_task(con, task)
+
+    def save_interrupted_task(self, task: TaskRecord, reason: str) -> None:
+        with self._connect() as con:
+            self._reject_pending_approvals(con, task.task_id, reason)
+            self._write_task(con, task)
+
+    @staticmethod
+    def _write_task(con: sqlite3.Connection, task: TaskRecord) -> None:
         task.updated_at = utc_now()
         payload = task.model_dump_json()
-        with self._connect() as con:
-            con.execute("""
-                INSERT INTO tasks(task_id,status,created_at,updated_at,payload)
-                VALUES(?,?,?,?,?)
-                ON CONFLICT(task_id) DO UPDATE SET
-                    status=excluded.status,
-                    updated_at=excluded.updated_at,
-                    payload=excluded.payload
-            """, (
-                task.task_id, task.status.value, task.created_at.isoformat(),
-                task.updated_at.isoformat(), payload
-            ))
+        con.execute("""
+            INSERT INTO tasks(task_id,status,created_at,updated_at,payload)
+            VALUES(?,?,?,?,?)
+            ON CONFLICT(task_id) DO UPDATE SET
+                status=excluded.status,
+                updated_at=excluded.updated_at,
+                payload=excluded.payload
+        """, (
+            task.task_id, task.status.value, task.created_at.isoformat(),
+            task.updated_at.isoformat(), payload
+        ))
 
     def get(self, task_id: str) -> TaskRecord | None:
         with self._connect() as con:
@@ -70,6 +79,15 @@ class TaskStore:
                 "ORDER BY created_at DESC LIMIT ?", (limit,)
             ).fetchall()
         return [dict(row) for row in rows]
+
+    def list_recoverable_tasks(self) -> list[TaskRecord]:
+        with self._connect() as con:
+            rows = con.execute(
+                "SELECT payload FROM tasks WHERE status NOT IN (?, ?, ?) "
+                "ORDER BY created_at DESC, task_id",
+                ("COMPLETED", "FAILED", "ESCALATED"),
+            ).fetchall()
+        return [TaskRecord.model_validate_json(row["payload"]) for row in rows]
 
     def create_approval(self, approval_id: str, task_id: str, prompt: str) -> None:
         from datetime import datetime, timezone
@@ -106,11 +124,14 @@ class TaskStore:
 
 
     def reject_pending_approvals_for_task(self, task_id: str, reason: str) -> int:
-        from datetime import datetime, timezone
         with self._connect() as con:
-            cur = con.execute(
-                "UPDATE approvals SET status='REJECTED', decision_by='system:recovery', "
-                "decision_reason=?, decided_at=? WHERE task_id=? AND status='PENDING'",
-                (reason, datetime.now(timezone.utc).isoformat(), task_id),
-            )
-            return cur.rowcount
+            return self._reject_pending_approvals(con, task_id, reason)
+
+    @staticmethod
+    def _reject_pending_approvals(con: sqlite3.Connection, task_id: str, reason: str) -> int:
+        cur = con.execute(
+            "UPDATE approvals SET status='REJECTED', decision_by='system:recovery', "
+            "decision_reason=?, decided_at=? WHERE task_id=? AND status='PENDING'",
+            (reason, utc_now().isoformat(), task_id),
+        )
+        return cur.rowcount

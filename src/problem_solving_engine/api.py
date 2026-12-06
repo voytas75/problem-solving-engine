@@ -71,8 +71,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def list_tasks(limit: int = 50) -> list[dict]:
         return store.list(max(1, min(limit, 200)))
 
-    @app.get("/v1/tasks/{task_id}", dependencies=auth)
+    @app.get("/v1/tasks/{task_id}", dependencies=auth, responses={
+        503: {"description": "The terminal SQLite write could not be confirmed."},
+    })
     def get_task(task_id: str) -> dict:
+        execution_failed = service.persistence_failure(task_id)
+        if execution_failed is not None:
+            raise HTTPException(status_code=503, detail={
+                "code": "TASK_PERSISTENCE_UNCONFIRMED",
+                "task_id": task_id,
+                "execution_failed": execution_failed,
+            })
         task = service.get_task(task_id)
         if task is None:
             raise HTTPException(status_code=404, detail="Task not found.")

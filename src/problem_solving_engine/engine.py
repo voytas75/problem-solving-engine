@@ -14,6 +14,15 @@ from .store import TaskStore
 from .tools import ToolExecutionResult, ToolRegistry
 
 
+class TaskPersistenceError(RuntimeError):
+    def __init__(self, task: TaskRecord, initial_error: Exception, write_error: Exception):
+        super().__init__("Could not persist terminal task state")
+        self.task_id = task.task_id
+        self.execution_errors = tuple(step.error for step in task.step_results if step.error)
+        self.initial_error = initial_error
+        self.write_error = write_error
+
+
 class ProblemSolvingEngine:
     def __init__(
         self,
@@ -182,9 +191,11 @@ class ProblemSolvingEngine:
             return task
         except Exception as exc:
             task.error = f"{type(exc).__name__}: {exc}"
-            self._save(task, TaskStatus.FAILED)
             task.final_report = f"Zadanie zakończone błędem technicznym: {task.error}"
-            self.store.save(task)
+            try:
+                self._save(task, TaskStatus.FAILED)
+            except Exception as write_error:
+                raise TaskPersistenceError(task, exc, write_error) from write_error
             return task
 
     def _handle_failed_validation(self, task: TaskRecord) -> None:

@@ -1,14 +1,18 @@
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor
+import logging
+from concurrent.futures import Future, ThreadPoolExecutor
+from threading import Lock
 
 from .approval import ApprovalBroker
 from .config import Settings
-from .engine import ProblemSolvingEngine
+from .engine import ProblemSolvingEngine, TaskPersistenceError
 from .llm import LiteLLMClient
 from .models import TaskInput, TaskRecord, TaskStatus, utc_now
 from .store import TaskStore
 from .tools import build_default_registry
+
+logger = logging.getLogger(__name__)
 
 
 class AgentTaskService:
@@ -19,35 +23,55 @@ class AgentTaskService:
         self.store = store
         self.approvals = ApprovalBroker(store, settings.approval_timeout_seconds)
         self.executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="pse-task")
+        self._persistence_failures: dict[str, bool] = {}
+        self._failure_lock = Lock()
         self._recover_after_restart()
 
     def _recover_after_restart(self) -> None:
         # Only RECEIVED tasks are safe to replay automatically. Other states may
         # have performed side effects; fail closed and require operator inspection.
-        for item in self.store.list(limit=500):
-            task = self.store.get(item["task_id"])
-            if task is None:
-                continue
+        received: list[TaskRecord] = []
+        for task in self.store.list_recoverable_tasks():
             if task.status == TaskStatus.RECEIVED:
-                self.executor.submit(self._run, task.task_input, task.task_id, task.source_agent)
+                received.append(task)
             elif task.status not in {TaskStatus.COMPLETED, TaskStatus.FAILED, TaskStatus.ESCALATED}:
-                self.store.reject_pending_approvals_for_task(
-                    task.task_id, "Approval invalidated because the service restarted."
-                )
                 task.status = TaskStatus.FAILED
                 task.error = (
                     "Service restarted during execution. Automatic replay was blocked "
                     "because prior side effects cannot be ruled out. Inspect before resubmitting."
                 )
                 task.final_report = task.error
-                self.store.save(task)
+                self.store.save_interrupted_task(
+                    task, "Approval invalidated because the service restarted."
+                )
+        for task in received:
+            self._enqueue(task.task_input, task.task_id, task.source_agent)
 
     def submit(self, task_input: TaskInput, task_id: str, source_agent: str = "unspecified") -> None:
         self.store.save(TaskRecord(
             task_id=task_id, task_input=task_input, source_agent=source_agent,
             status=TaskStatus.RECEIVED,
         ))
-        self.executor.submit(self._run, task_input, task_id, source_agent)
+        self._enqueue(task_input, task_id, source_agent)
+
+    def _enqueue(self, task_input: TaskInput, task_id: str, source_agent: str) -> None:
+        future = self.executor.submit(self._run, task_input, task_id, source_agent)
+        future.add_done_callback(lambda done: self._observe(task_id, done))
+
+    def _observe(self, task_id: str, future: Future[None]) -> None:
+        if future.cancelled():
+            return
+        error = future.exception()
+        if isinstance(error, TaskPersistenceError):
+            with self._failure_lock:
+                self._persistence_failures[task_id] = bool(error.execution_errors)
+            logger.error("Terminal write unconfirmed for task %s", task_id)
+        elif error is not None:
+            logger.error("Task worker failed for %s (%s)", task_id, type(error).__name__)
+
+    def persistence_failure(self, task_id: str) -> bool | None:
+        with self._failure_lock:
+            return self._persistence_failures.get(task_id)
 
     def _run(self, task_input: TaskInput, task_id: str, source_agent: str) -> None:
         llm = LiteLLMClient(self.settings)

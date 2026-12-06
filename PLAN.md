@@ -128,13 +128,103 @@ Acceptance criteria:
   (`results.jsonl`, `probe.py`). Temporary databases only; no production code/schema,
   approval policy, fail-fast behavior, existing databases or Git history changed.
 
+## Explicit persistence error propagation and API visibility — verified locally
+
+- Changed `engine.py`, `service.py`, `api.py`, `tests/test_persistence_failure.py`,
+  and developer documentation. One fallback write persists the report and both
+  error details on recovery; repeated failure raises `TaskPersistenceError`.
+- The worker callback observes the exception; task detail returns HTTP 503 with
+  `TASK_PERSISTENCE_UNCONFIRMED` and the execution failure flag. Fresh SQLite
+  readback still shows `EXECUTING` when both attempts were denied.
+- 31 tests passed offline, including 4 direct-engine/API cases using SQLite COMMIT
+  denial. No replay, schema or approval changes; no provider calls or commits.
+- The API marker lives in process memory and is not shared with other workers or
+  retained on restart. Task listings show SQLite snapshots. The marker map is
+  not bounded and this slice does not cover initial submission failures.
+
+## Restart after an unconfirmed terminal write — characterized locally
+
+- Extended the API regression to recreate the service against the same temporary
+  SQLite file after two denied terminal commits. Before recreation: HTTP 503 and
+  stored `EXECUTING`. Once writes are available, startup recovery persists `FAILED`;
+  the detail API returns HTTP 200 with the generic restart diagnostic.
+- A fresh connection confirmed the new `FAILED` snapshot. The earlier committed
+  step remains; the original tool error and write diagnostic are absent from task
+  detail. No tool or model call was replayed. This was service recreation in a test,
+  not a multi-process or still-unwritable startup test. No runtime change in this slice.
+- Full offline suite: 31 passed after one initial worker-wait timeout in the
+  transient-failure API case. Targeted Ruff and `git diff --check` passed.
+
+## Startup recovery with SQLite write failures — characterized locally
+
+- Two isolated regressions denied the approval update or the terminal task COMMIT.
+  Both propagated `sqlite3.DatabaseError` from `create_app`; no API was created and
+  no task was queued. Fresh SQLite connections read `EXECUTING` in both cases.
+- Approval stayed `PENDING` when its update failed, but was `REJECTED` when its
+  separate transaction committed before the task write failed. Recovery is therefore
+  not atomic across those two writes.
+- Offline suite: 33 passed; targeted Ruff and `git diff --check` passed. No runtime
+  changes in this diagnostic slice.
+
+## Atomic recovery of an interrupted task — verified locally
+
+- `TaskStore.save_interrupted_task()` writes the terminal snapshot and rejects that
+  task's pending approvals in one transaction. API startup still fails closed on
+  recovery errors; no interrupted task is replayed. No schema or policy changes.
+- Fresh SQLite readback: approval-update denial and terminal COMMIT denial both
+  preserve `EXECUTING` / `PENDING`; success persists `FAILED` / `REJECTED`.
+  The COMMIT regression failed before the fix. After the fix: 34 offline tests passed,
+  plus targeted Ruff and `git diff --check`.
+- Atomicity applies per task, not across startup. The in-memory persistence error
+  signal is still lost across restart.
+
+## Mixed startup recovery — characterized locally
+
+- With `RECEIVED` scanned first, a fake worker on a real executor began before
+  a later recovery COMMIT failed and prevented API creation. In reverse order
+  no worker started. Fresh readback retained `RECEIVED`, `EXECUTING`, and `PENDING`.
+- 36 offline tests passed; targeted Ruff and `git diff --check` passed. No runtime
+  changes or live provider/tool calls in this diagnostic slice.
+
+## Queue recovered tasks only after recovery writes — verified locally
+
+Startup now collects `RECEIVED` tasks and submits them only after the recovery scan
+and its writes succeed. Both scan orders passed under denied COMMIT (no worker)
+and on success (worker reads committed `FAILED` for the interrupted task).
+38 offline tests passed. Per-task atomicity and replay rules are unchanged.
+
+## Recovery scan limit — characterized locally
+
+- With 499 newer completed rows, startup recovered the old `EXECUTING` task to
+  `FAILED` and rejected its pending approval. With 500 newer rows it missed the
+  task: API returned HTTP 200 `EXECUTING` and fresh SQLite readback confirmed
+  `EXECUTING` / `PENDING`. No worker was submitted in either case.
+- 40 offline tests passed; targeted Ruff and `git diff --check` passed.
+  No runtime changes in this diagnostic slice.
+
+## Unbounded nonterminal recovery scan — verified locally
+
+- Startup uses `TaskStore.list_recoverable_tasks()` independently of the API list.
+  Both boundary fixtures recover `EXECUTING` to `FAILED`, reject its approval,
+  and submit the older `RECEIVED` task once. The API still caps lists at 200.
+- 40 offline tests passed, including the queue-after-writes and rollback regressions;
+  targeted Ruff and `git diff --check` passed. No schema or replay-policy change.
+- The scan materializes all nonterminal records in memory and does not establish
+  coordination between concurrent service instances.
+
+## SQLite/API recovery delivery review
+
+- Reviewed the runtime diff, developer documentation and regression scope.
+  Offline pytest: 40 passed. Targeted Ruff and `git diff --check` passed;
+  repository-wide Ruff still reported 18 violations. `.env` remains ignored and untracked.
+- Ready for a local checkpoint commit, not a production or multi-instance acceptance.
+  The task-detail HTTP 503 is process-local; listings still show persisted snapshots.
+  Recovery is atomic per task, not across startup, and loads all active records in memory.
+
 ## Next bounded work item (proposed, not approved)
 
-**Explicit persistence error propagation and API visibility.** Distinguish a tool
-failure from an unconfirmed terminal write; preserve both causes, observe the worker
-Future, and expose a task-scoped persistence error without marking SQLite as `FAILED`
-unless readback confirms it. Start with a direct-engine and API acceptance test for
-one-time and repeated commit failures. No replay, new schema, or changes to approval.
+On separate owner approval, commit the reviewed SQLite/API changes, regression tests
+and documentation locally. Do not publish or extend runtime behavior in that commit.
 
 ## Deferred provider and recovery work
 
