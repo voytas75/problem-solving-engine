@@ -39,6 +39,8 @@ def _captured_text(value: str | bytes | None) -> str:
 class PreparedTool:
     approval_arguments: str
     execute: Callable[[], str]
+    verified_evidence: str
+    bound_parameters: tuple[tuple[str, str], ...] | None = None
 
 
 @dataclass(frozen=True)

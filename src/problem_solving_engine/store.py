@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import sqlite3
 from datetime import UTC
+from hashlib import sha256
 from pathlib import Path
+from time import time
 from typing import Any
 
 from .models import TaskRecord, TaskStatus, utc_now
@@ -37,11 +39,23 @@ class TaskStore:
                     decided_at TEXT
                 )
             """)
+            con.execute("""
+                CREATE TABLE IF NOT EXISTS approval_bindings (
+                    approval_id TEXT PRIMARY KEY REFERENCES approvals(approval_id),
+                    attempt_id TEXT NOT NULL UNIQUE,
+                    format_version INTEGER NOT NULL CHECK (format_version = 1),
+                    snapshot BLOB NOT NULL,
+                    digest TEXT NOT NULL,
+                    expires_at REAL NOT NULL,
+                    consumed_at REAL
+                )
+            """)
 
     def _connect(self) -> sqlite3.Connection:
         con = (sqlite3.connect(self.path.resolve().as_uri() + "?mode=ro", uri=True)
                if self.read_only else sqlite3.connect(self.path))
         con.row_factory = sqlite3.Row
+        con.execute("PRAGMA foreign_keys = ON")
         return con
 
     def save(self, task: TaskRecord) -> None:
@@ -131,13 +145,53 @@ class TaskStore:
     ) -> bool:
         from datetime import datetime
         with self._connect() as con:
+            con.execute("BEGIN IMMEDIATE")
             cur = con.execute(
                 "UPDATE approvals SET status=?, decision_by=?, decision_reason=?, decided_at=? "
-                "WHERE approval_id=? AND status='PENDING'",
+                "WHERE approval_id=? AND status='PENDING' AND (? = 0 OR NOT EXISTS ("
+                "SELECT 1 FROM approval_bindings b WHERE b.approval_id=approvals.approval_id "
+                "AND b.expires_at <= ?))",
                 ("APPROVED" if approved else "REJECTED", decided_by, reason,
-                 datetime.now(UTC).isoformat(), approval_id),
+                 datetime.now(UTC).isoformat(), approval_id, approved, time()),
             )
             return cur.rowcount == 1
+
+    def create_bound_approval(
+        self, approval_id: str, task_id: str, prompt: str, *,
+        attempt_id: str, snapshot: bytes, expires_at: float,
+    ) -> None:
+        """Persist the approval and caller-canonicalized snapshot atomically."""
+        digest = sha256(snapshot).hexdigest()
+        with self._connect() as con:
+            con.execute(
+                "INSERT INTO approvals(approval_id,task_id,prompt,status,created_at) "
+                "VALUES(?,?,?,'PENDING',?)",
+                (approval_id, task_id, prompt, utc_now().isoformat()),
+            )
+            con.execute(
+                "INSERT INTO approval_bindings "
+                "(approval_id,attempt_id,format_version,snapshot,digest,expires_at) "
+                "VALUES(?,?,1,?,?,?)",
+                (approval_id, attempt_id, snapshot, digest, expires_at),
+            )
+
+    def consume_bound_approval(
+        self, approval_id: str, task_id: str, *, attempt_id: str, snapshot: bytes,
+    ) -> bool:
+        """Return true only after committing a matching, fresh, one-time claim."""
+        digest = sha256(snapshot).hexdigest()
+        with self._connect() as con:
+            con.execute("BEGIN IMMEDIATE")
+            now = time()
+            changed = con.execute(
+                "UPDATE approval_bindings SET consumed_at=? "
+                "WHERE approval_id=? AND attempt_id=? AND snapshot=? AND digest=? "
+                "AND format_version=1 AND consumed_at IS NULL AND expires_at>? "
+                "AND EXISTS (SELECT 1 FROM approvals a WHERE a.approval_id=? "
+                "AND a.task_id=? AND a.status='APPROVED')",
+                (now, approval_id, attempt_id, snapshot, digest, now, approval_id, task_id),
+            ).rowcount
+        return changed == 1
 
     def get_approval(self, approval_id: str) -> dict[str, Any] | None:
         with self._connect() as con:

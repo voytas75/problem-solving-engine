@@ -1,6 +1,85 @@
 # PLAN.md — Current project state
 
-## P1 quality checkpoint — LiteLLM response typing
+## Active checkpoint — v1.3 security handoff
+
+- Audited `master` / `origin/master` at `93c5286e6a10e78c3b57c95be70f70ade5fd5e55`.
+  GitHub Actions run `47706706391`: locked install, compileall, 66 pytest cases,
+  Ruff and baseline Pyright passed on Python 3.13.18 and 3.14.9.
+- Current references: [audit](docs/SECURITY_HARDENING_V1.3.md),
+  [execution design](docs/CONTROLLED_TOOL_EXECUTION.md),
+  [implementation order](docs/V1.3_IMPLEMENTATION_PLAN.md). These supersede
+  older proposed ordering and CI status below, not the historical evidence.
+- P0.1 implemented locally: `PSE_TOOL_PROFILE=controlled-fixture` selects the
+  offline fixture-only registry for CLI and API workers; unset defaults to
+  legacy. Invalid values are rejected. The fixture does not perform DNS queries.
+- CLI integration proved one approved fixture invocation with SQLite readback,
+  and refusal of `run_process` before approval, without legacy fallback. The
+  Python 3.13.18/3.14.9 matrix passed 69 tests (14 warnings each), compileall,
+  Ruff and baseline Pyright. No live calls; no production readiness claim.
+- P0.2 local synthetic pilot: `service.status.local.v1` is available only via
+  explicit registry construction with separate injected readers. A mismatch
+  fails closed before model validation; matching observations are persisted
+  with tool-specific evidence. Six cases cover agreement, disagreement, denial,
+  missing capability, extra arguments and timeout. Both matrix versions passed
+  75 tests (14 warnings each), compileall, Ruff and baseline Pyright.
+- P0.3 local acceptance: explicitly injected user-systemd adapter read only
+  `pse-test.service`; the engine with a stub model persisted `COMPLETED`,
+  `inactive` and verifier evidence in 0.127 s. The unit was not started.
+  The missing-unit engine test used a synthetic response and persisted `FAILED`
+  with `UNIT_NOT_LOADED` without invoking verification. Both matrix versions
+  passed 77 tests (14 warnings each), compileall, Ruff and baseline Pyright.
+- P1.1 persistence implemented locally: additive `approval_bindings`, atomic
+  creation and one-time consumption with expiry and exact snapshot checks.
+  Historical copies made by the previous code preserved original rows; legacy
+  approvals do not authorize bound operations. Concurrent claim and rollback
+  tests passed. Both Python versions passed 80 tests, compileall, Ruff and
+  baseline Pyright. The user database was not opened or migrated.
+- P1.2: typed service dispatch requires broker approval and committed snapshot
+  consumption. SQLite-backed tests reject a changed snapshot and a missing
+  broker without adapter calls or legacy fallback. Both interpreters passed
+  82 tests, compileall, Ruff and baseline Pyright. No runtime profile exposes
+  the real adapter; no user database or live service was touched in this slice.
+- P1.3: tested actual broker polling through the engine, with a separate SQLite
+  connection writing operator decisions. A consumed approval enabled one read
+  and verification; expiry and an injected consumption write failure produced
+  zero adapter calls. Both interpreters passed 85 tests (14 warnings each),
+  compileall, Ruff and baseline Pyright. No live service or user database used.
+- P1.4: in-process REST test with split tokens and a synthetic registry: agent
+  decision returned 403 without changing the pending record; operator decision
+  returned 200, producing one verified read and a committed consumption record.
+  Repeated decision returned 409. Both interpreters passed 86 tests, compileall,
+  Ruff and baseline Pyright. No runtime or deployment settings changed.
+- P1.5: opt-in in-process REST acceptance (`PSE_TEST_USER_SYSTEMD=1`) ran the
+  real read-only adapter against the dedicated inactive user unit with a stub
+  model and temporary SQLite. Agent 403, operator 200, one verified read,
+  committed consumption and repeat 409 passed on both interpreters. Each
+  matrix run passed 87 tests, compileall, Ruff and baseline Pyright. The unit
+  remained inactive/static. The flag affects tests only, not runtime profiles.
+- P1.6: a real sleeping direct child substituted for the fixed systemctl query
+  timed out under a test-shortened deadline; its PID no longer existed after
+  return. SQLite contained FAILED/TIMEOUT without evidence or output; no verifier
+  or model validation ran. Both interpreters passed 87 tests with the live
+  systemd test skipped, plus compileall, Ruff and baseline Pyright.
+- P1.7: local opt-in `PSE_TOOL_PROFILE=user-systemd-test` exposes only the
+  dedicated read-only service via REST with separate tokens; CLI run refuses it.
+  Real REST acceptance used the runtime registry selector with temporary SQLite
+  and no provider calls. Both interpreters passed 89 tests including systemd,
+  compileall, Ruff and baseline Pyright. No deployment settings changed.
+- Pre-publication review (code inspection): hold publication of the pilot as a
+  safe runtime profile. `ps-api` accepts a non-loopback bind for the test
+  profile, and enabling it does not require an isolated database. Recovery
+  automatically enqueues existing RECEIVED tasks under the active profile.
+  Next: approve a startup guard for the local test profile and document a
+  dedicated database workflow; verify refusal before opening SQLite. No commit
+  or push. This review did not change runtime or rerun tests.
+
+- Startup guard qualified locally: the test profile requires loopback and a
+  fresh explicitly declared database, reserved exclusively before SQLite opens.
+  Six negative startup cases and real REST/systemd acceptance passed; both
+  interpreters passed 95 tests, compileall, Ruff and baseline Pyright.
+- Next: publication decision; no commit, push or deployment activation yet.
+
+## Historical checkpoint — LiteLLM response typing and CI candidate
 
 - Isolated `uv` baseline on Python 3.13.18 and 3.14.9: 62 tests passed per
   interpreter, Ruff reported 19 findings, and baseline Pyright reported 5 errors.

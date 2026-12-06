@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hmac
+import os
 import uuid
 import warnings
 from contextlib import ExitStack, asynccontextmanager
@@ -28,10 +29,26 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         raise RuntimeError("PSE_AGENT_API_TOKEN must be configured before starting the agent API.")
     if cfg.approver_api_token and cfg.approver_api_token == cfg.agent_api_token:
         raise RuntimeError("Agent and approver tokens must differ.")
+    systemd_test = cfg.tool_profile == "user-systemd-test"
+    if systemd_test:
+        if not cfg.approver_api_token:
+            raise RuntimeError("The user-systemd-test profile requires a separate approver token.")
+        if cfg.api_host not in {"127.0.0.1", "::1"}:
+            raise RuntimeError("The user-systemd-test profile requires a loopback API host.")
+        test_db = cfg.systemd_test_db_path
+        if (test_db is None or not test_db.is_absolute() or test_db != cfg.database_path
+                or test_db != test_db.resolve() or not test_db.parent.is_dir()
+                or any(os.path.lexists(f"{test_db}{suffix}")
+                       for suffix in ("", "-wal", "-shm", "-journal"))):
+            raise RuntimeError("Specify a new absolute test database matching PSE_DB_PATH.")
     if not cfg.approver_api_token:
         warnings.warn("Shared API token mode: approvals are not independent.", stacklevel=2)
     with ExitStack() as startup:
         path = startup.enter_context(execution_guard(cfg.database_path))
+        if systemd_test:
+            # Reserve the new file atomically under the executor lock before opening SQLite.
+            fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            os.close(fd)
         store = TaskStore(path)
         service = AgentTaskService(cfg, store)
         ownership = startup.pop_all()

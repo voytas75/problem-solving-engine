@@ -8,7 +8,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from .tools import PreparedTool, ToolRegistry, ToolSpec
+from .config import Settings
+from .tools import PreparedTool, ToolRegistry, ToolSpec, build_default_registry
 
 
 class DnsRequest(BaseModel):
@@ -27,6 +28,30 @@ class TypedToolError(ValueError):
 
 
 ID = 'dns.resolve_fixture.v1'
+
+
+def _offline_fixture(request: DnsRequest, _deadline: float) -> tuple[str, ...]:
+    return ('192.0.2.1',) if request.record_type == 'A' else ('2001:db8::1',)
+
+
+def build_runtime_registry(settings: Settings) -> ToolRegistry:
+    if settings.tool_profile == 'user-systemd-test':
+        from .service_status_systemd import build_user_systemd_test_registry
+        from .service_status_tool import SERVICE_STATUS_CAPABILITY
+
+        return build_user_systemd_test_registry(
+            capabilities=frozenset({SERVICE_STATUS_CAPABILITY}),
+        )
+    if settings.tool_profile == 'controlled-fixture':
+        return build_fixture_registry(
+            _offline_fixture, capabilities=frozenset({'fixture.dns.read'})
+        )
+    if settings.tool_profile == 'legacy':
+        return build_default_registry(
+            settings.allowed_executables, settings.working_directory,
+            read_directory=settings.read_directory,
+        )
+    raise ValueError('Unknown tool profile.')
 
 
 def build_fixture_registry(
@@ -77,7 +102,7 @@ def build_fixture_registry(
                 raise TypedToolError('LIMIT_EXCEEDED')
             return output
 
-        return PreparedTool(request.model_dump_json(), execute)
+        return PreparedTool(request.model_dump_json(), execute, 'Matched expected fixture')
 
     def reject_direct(_raw: dict[str, object]) -> str:
         raise TypedToolError('PREPARATION_REQUIRED')

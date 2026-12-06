@@ -10,7 +10,7 @@ from .engine import ProblemSolvingEngine, TaskPersistenceError
 from .llm import LiteLLMClient
 from .models import TaskInput, TaskRecord, TaskStatus
 from .store import TaskStore
-from .tools import build_default_registry
+from .typed_tools import build_runtime_registry
 
 logger = logging.getLogger(__name__)
 
@@ -86,12 +86,9 @@ class AgentTaskService:
                 settings=self.settings,
                 llm=llm,
                 store=self.store,
-                tools=build_default_registry(
-                    self.settings.allowed_executables,
-                    self.settings.working_directory,
-                    read_directory=self.settings.read_directory,
-                ),
+                tools=build_runtime_registry(self.settings),
                 approval_callback=self.approvals.request,
+                approval_broker=self.approvals,
             )
             engine.run(task_input, task_id=task_id, source_agent=source_agent, queued=True)
         finally:

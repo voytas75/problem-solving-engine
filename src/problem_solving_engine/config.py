@@ -29,11 +29,18 @@ class Settings:
     api_port: int
     read_directory: Path | None = None
     approver_api_token: str = ""
+    tool_profile: str = "legacy"
+    systemd_test_db_path: Path | None = None
+
+    def __post_init__(self) -> None:
+        if self.tool_profile not in {"legacy", "controlled-fixture", "user-systemd-test"}:
+            raise ValueError("Invalid PSE_TOOL_PROFILE.")
 
     @classmethod
     def from_env(cls) -> Settings:
         load_dotenv()
         read_directory = os.getenv("PSE_READ_DIR", "").strip()
+        test_db = os.getenv("PSE_SYSTEMD_TEST_DB_PATH", "")
         azure_deployment = os.getenv("AZURE_OPENAI_DEPLOYMENT", "")
         legacy_model = os.getenv("LLM_MODEL", "")
         model = os.getenv("PSE_LLM_MODEL", "") or (
@@ -73,4 +80,6 @@ class Settings:
             api_port=int(os.getenv("PSE_API_PORT", "8765")),
             read_directory=Path(read_directory).absolute() if read_directory else None,
             approver_api_token=os.getenv("PSE_APPROVER_API_TOKEN", ""),
+            tool_profile=os.getenv("PSE_TOOL_PROFILE", "legacy"),
+            systemd_test_db_path=Path(test_db) if test_db else None,
         )

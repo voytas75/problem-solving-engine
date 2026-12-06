@@ -6,6 +6,7 @@ from collections.abc import Callable
 
 from pydantic import BaseModel, Field
 
+from .approval import ApprovalBroker
 from .config import Settings
 from .llm import LiteLLMClient
 from .models import Analysis, Plan, StepResult, TaskInput, TaskRecord, TaskStatus, Validation
@@ -35,12 +36,14 @@ class ProblemSolvingEngine:
         store: TaskStore,
         tools: ToolRegistry,
         approval_callback: Callable[[str, str], bool] | None = None,
+        *, approval_broker: ApprovalBroker | None = None,
     ):
         self.settings = settings
         self.llm = llm
         self.store = store
         self.tools = tools
         self.approval_callback = approval_callback or (lambda _task_id, _prompt: False)
+        self.approval_broker = approval_broker
 
     def _save(self, task: TaskRecord, status: TaskStatus | None = None) -> None:
         if status:
@@ -123,18 +126,33 @@ class ProblemSolvingEngine:
                 try:
                     spec = self.tools.get(call.tool_name)
                     prepared = spec.prepare(call.arguments) if spec.prepare else None
+                    bound = prepared is not None and prepared.bound_parameters is not None
                     approval_needed = (
-                        self.settings.require_approval or spec.requires_approval
+                        bound or self.settings.require_approval or spec.requires_approval
                         or call.requires_approval or step.risk.lower() in {"high", "critical"}
                     )
                     if approval_needed:
                         self._save(task, TaskStatus.AWAITING_APPROVAL)
-                        approved = self.approval_callback(
-                            task.task_id,
-                            (f"Step: {step.step_id}\nTool: {spec.name}\n"
-                             f"Args: {prepared.approval_arguments}" if prepared else
-                             f"{step.description}\nTool: {spec.name}\nArgs: {call.arguments}")
-                        )
+                        if prepared is not None and prepared.bound_parameters is not None:
+                            attempt_id = str(uuid.uuid4())
+                            snapshot = json.dumps({
+                                "version": 1, "policy": "service-status-read:v1",
+                                "task_id": task.task_id, "step_id": step.step_id,
+                                "attempt_id": attempt_id, "tool": spec.name,
+                                "parameters": dict(prepared.bound_parameters),
+                            }, sort_keys=True, ensure_ascii=True, separators=(",", ":")).encode()
+                            approved = self.approval_broker is not None and (
+                                self.approval_broker.request_bound(
+                                    task.task_id, snapshot.decode("ascii"), attempt_id, snapshot,
+                                )
+                            )
+                        else:
+                            approved = self.approval_callback(
+                                task.task_id,
+                                (f"Step: {step.step_id}\nTool: {spec.name}\n"
+                                 f"Args: {prepared.approval_arguments}" if prepared else
+                                 f"{step.description}\nTool: {spec.name}\nArgs: {call.arguments}")
+                            )
                         if not approved:
                             task.step_results.append(StepResult(
                                 step_id=step.step_id, tool_name=spec.name,
@@ -154,7 +172,7 @@ class ProblemSolvingEngine:
                         )
                     else:
                         succeeded, output, error = True, result, ""
-                    evidence = ["Matched expected fixture" if prepared else
+                    evidence = [prepared.verified_evidence if prepared else
                                 f"Tool output captured for {step.step_id}"]
                     if approval_needed:
                         evidence.append("Engine confirmed required approval before execution.")

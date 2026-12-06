@@ -8,7 +8,7 @@ from .engine import ProblemSolvingEngine
 from .llm import LiteLLMClient
 from .models import TaskInput
 from .store import TaskStore
-from .tools import build_default_registry
+from .typed_tools import build_runtime_registry
 
 
 def _approval(_task_id: str, prompt: str) -> bool:
@@ -41,6 +41,8 @@ def main() -> None:
         raise SystemExit(run_doctor(args.mode))
     settings = Settings.from_env()
     if args.command == "run":
+        if settings.tool_profile == "user-systemd-test":
+            parser.error("The user-systemd-test profile requires the REST API and split tokens.")
         from .execution_guard import execution_guard
 
         with execution_guard(settings.database_path) as path:
@@ -74,10 +76,7 @@ def _run(args: argparse.Namespace, settings: Settings, store: TaskStore) -> None
             settings=settings,
             llm=llm,
             store=store,
-            tools=build_default_registry(
-                settings.allowed_executables, settings.working_directory,
-                read_directory=settings.read_directory,
-            ),
+            tools=build_runtime_registry(settings),
             approval_callback=_approval,
         )
         task_input = TaskInput(
