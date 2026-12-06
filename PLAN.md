@@ -1,5 +1,15 @@
 # PLAN.md — Current project state
 
+## User documentation — uv quick start
+
+- `README.md` now uses `uv sync` and `uv run` by default; `pip` remains a fallback.
+- In an isolated checkout with Python 3.13.18 and uv 0.8.23, verified base and dev sync,
+  CLI help, empty task listing, and `doctor` with placeholder settings. `compileall`
+  passed; pytest reported 62 passed, 14 warnings. Ruff reported 19 findings on
+  unchanged source/tests. No live model task or credential validation was run.
+- Next verification, if approved: run the example task with a configured deployment
+  and a non-sensitive input file.
+
 ## Current checkpoint — v1.3 assessment
 
 - Audited `master` at `0749584`, confirmed equal to `origin/master`. The previous
