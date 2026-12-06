@@ -31,8 +31,14 @@ def main() -> None:
     sub.add_parser("list", help="List stored tasks")
     show_parser = sub.add_parser("show", help="Show a stored task")
     show_parser.add_argument("task_id")
+    doctor_parser = sub.add_parser("doctor", help="Check local readiness without running tasks")
+    doctor_parser.add_argument("--mode", choices=("cli", "api"), default="cli")
 
     args = parser.parse_args()
+    if args.command == "doctor":
+        from .doctor import run_doctor
+
+        raise SystemExit(run_doctor(args.mode))
     settings = Settings.from_env()
     store = TaskStore(settings.database_path)
 

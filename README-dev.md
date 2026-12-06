@@ -17,6 +17,12 @@ Routine tests use fake providers: no Azure keys or live calls are needed. Run `p
 
 ## Code map
 
+Local readiness: `ps-engine doctor --mode cli` or `ps-engine doctor --mode api`.
+The command reports `OK`, `WARN`, `FAIL`, or `SKIP` and exits with code 1 on any
+`FAIL`. It does not create a database, run tasks, or verify Azure credentials.
+SQLite inspection does not verify write access and is skipped if sidecars exist.
+The executor lock check is pending single-writer coordination.
+
 - `cli.py`, `api.py`, `agent_cli.py`: local CLI, agent REST API, and API client.
 - `engine.py`, `models.py`: planning, execution, validation, and result contracts.
 - `tools.py`, `approval.py`: registered tools and operation approval. Keep tools narrow and validate inputs; do not bypass approval or executable restrictions.
