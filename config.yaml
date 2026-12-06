@@ -1,0 +1,26 @@
+engine:
+  database_path: ./data/engine.db
+  max_iterations: 3
+  require_approval: true
+  max_task_seconds: 1800
+
+llm:
+  library: litellm
+  model: ${PSE_LLM_MODEL}
+  escalation_model: ${PSE_LLM_ESCALATION_MODEL}
+  auth_mode: ${PSE_LLM_AUTH_MODE}
+  timeout_seconds: ${LLM_TIMEOUT_SECONDS}
+  providers:
+    azure_openai:
+      endpoint: ${AZURE_OPENAI_ENDPOINT}
+      deployment: ${AZURE_OPENAI_DEPLOYMENT}
+      api_version: ${AZURE_OPENAI_API_VERSION}
+    microsoft_foundry:
+      endpoint: ${AZURE_AI_ENDPOINT}
+
+execution:
+  allowed_executables:
+    - pwsh
+    - python
+    - python3
+  working_directory: .

@@ -1,0 +1,116 @@
+from __future__ import annotations
+
+import json
+import sqlite3
+from pathlib import Path
+from typing import Any
+
+from .models import TaskRecord, utc_now
+
+
+class TaskStore:
+    def __init__(self, path: Path):
+        self.path = path
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with self._connect() as con:
+            con.execute("""
+                CREATE TABLE IF NOT EXISTS tasks (
+                    task_id TEXT PRIMARY KEY,
+                    status TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    payload TEXT NOT NULL
+                )
+            """)
+            con.execute("""
+                CREATE TABLE IF NOT EXISTS approvals (
+                    approval_id TEXT PRIMARY KEY,
+                    task_id TEXT NOT NULL,
+                    prompt TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    decision_by TEXT,
+                    decision_reason TEXT,
+                    created_at TEXT NOT NULL,
+                    decided_at TEXT
+                )
+            """)
+
+    def _connect(self) -> sqlite3.Connection:
+        con = sqlite3.connect(self.path)
+        con.row_factory = sqlite3.Row
+        return con
+
+    def save(self, task: TaskRecord) -> None:
+        task.updated_at = utc_now()
+        payload = task.model_dump_json()
+        with self._connect() as con:
+            con.execute("""
+                INSERT INTO tasks(task_id,status,created_at,updated_at,payload)
+                VALUES(?,?,?,?,?)
+                ON CONFLICT(task_id) DO UPDATE SET
+                    status=excluded.status,
+                    updated_at=excluded.updated_at,
+                    payload=excluded.payload
+            """, (
+                task.task_id, task.status.value, task.created_at.isoformat(),
+                task.updated_at.isoformat(), payload
+            ))
+
+    def get(self, task_id: str) -> TaskRecord | None:
+        with self._connect() as con:
+            row = con.execute(
+                "SELECT payload FROM tasks WHERE task_id=?", (task_id,)
+            ).fetchone()
+        return TaskRecord.model_validate_json(row["payload"]) if row else None
+
+    def list(self, limit: int = 50) -> list[dict[str, Any]]:
+        with self._connect() as con:
+            rows = con.execute(
+                "SELECT task_id,status,created_at,updated_at FROM tasks "
+                "ORDER BY created_at DESC LIMIT ?", (limit,)
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def create_approval(self, approval_id: str, task_id: str, prompt: str) -> None:
+        from datetime import datetime, timezone
+        now = datetime.now(timezone.utc).isoformat()
+        with self._connect() as con:
+            con.execute(
+                "INSERT INTO approvals(approval_id,task_id,prompt,status,created_at) VALUES(?,?,?,?,?)",
+                (approval_id, task_id, prompt, "PENDING", now),
+            )
+
+    def decide_approval(self, approval_id: str, approved: bool, decided_by: str, reason: str = "") -> bool:
+        from datetime import datetime, timezone
+        with self._connect() as con:
+            cur = con.execute(
+                "UPDATE approvals SET status=?, decision_by=?, decision_reason=?, decided_at=? "
+                "WHERE approval_id=? AND status='PENDING'",
+                ("APPROVED" if approved else "REJECTED", decided_by, reason,
+                 datetime.now(timezone.utc).isoformat(), approval_id),
+            )
+            return cur.rowcount == 1
+
+    def get_approval(self, approval_id: str) -> dict[str, Any] | None:
+        with self._connect() as con:
+            row = con.execute("SELECT * FROM approvals WHERE approval_id=?", (approval_id,)).fetchone()
+        return dict(row) if row else None
+
+    def list_approvals(self, status: str = "PENDING", limit: int = 100) -> list[dict[str, Any]]:
+        with self._connect() as con:
+            rows = con.execute(
+                "SELECT * FROM approvals WHERE status=? ORDER BY created_at ASC LIMIT ?",
+                (status.upper(), limit),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+
+    def reject_pending_approvals_for_task(self, task_id: str, reason: str) -> int:
+        from datetime import datetime, timezone
+        with self._connect() as con:
+            cur = con.execute(
+                "UPDATE approvals SET status='REJECTED', decision_by='system:recovery', "
+                "decision_reason=?, decided_at=? WHERE task_id=? AND status='PENDING'",
+                (reason, datetime.now(timezone.utc).isoformat(), task_id),
+            )
+            return cur.rowcount

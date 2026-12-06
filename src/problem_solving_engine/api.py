@@ -1,0 +1,111 @@
+from __future__ import annotations
+
+import hmac
+import uuid
+from contextlib import asynccontextmanager
+from typing import Annotated
+
+from fastapi import Depends, FastAPI, Header, HTTPException, status
+from pydantic import BaseModel
+
+from .config import Settings
+from .models import AgentTaskRequest, ApprovalDecision, TaskStatus
+from .service import AgentTaskService
+from .store import TaskStore
+
+
+class TaskAccepted(BaseModel):
+    task_id: str
+    status: str
+    status_url: str
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    cfg = settings or Settings.from_env()
+    if not cfg.agent_api_token:
+        raise RuntimeError("PSE_AGENT_API_TOKEN must be configured before starting the agent API.")
+    store = TaskStore(cfg.database_path)
+    service = AgentTaskService(cfg, store)
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        yield
+        service.shutdown()
+
+    app = FastAPI(
+        title="Problem Solving Engine Agent API",
+        version="1.2.0",
+        description="Authenticated operational interface for upstream agents.",
+        lifespan=lifespan,
+    )
+    app.state.service = service
+
+    def authenticate(authorization: Annotated[str | None, Header()] = None) -> None:
+        expected = f"Bearer {cfg.agent_api_token}"
+        if authorization is None or not hmac.compare_digest(authorization, expected):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid or missing bearer token.",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+
+    auth = [Depends(authenticate)]
+
+    @app.get("/health")
+    def health() -> dict[str, str]:
+        return {"status": "ok", "service": "problem-solving-engine"}
+
+    @app.post("/v1/tasks", response_model=TaskAccepted, status_code=202, dependencies=auth)
+    def submit_task(request: AgentTaskRequest) -> TaskAccepted:
+        task_id = str(uuid.uuid4())
+        # A task record is created by the engine before the first model call. The API
+        # returns the assigned ID immediately; execution is submitted to a worker.
+        service.submit(request.task, task_id, request.source_agent)
+        return TaskAccepted(
+            task_id=task_id,
+            status=TaskStatus.RECEIVED.value,
+            status_url=f"/v1/tasks/{task_id}",
+        )
+
+    @app.get("/v1/tasks", dependencies=auth)
+    def list_tasks(limit: int = 50) -> list[dict]:
+        return store.list(max(1, min(limit, 200)))
+
+    @app.get("/v1/tasks/{task_id}", dependencies=auth)
+    def get_task(task_id: str) -> dict:
+        task = service.get_task(task_id)
+        if task is None:
+            raise HTTPException(status_code=404, detail="Task not found.")
+        return task.model_dump(mode="json")
+
+    @app.get("/v1/approvals", dependencies=auth)
+    def list_approvals(state: str = "PENDING", limit: int = 100) -> list[dict]:
+        if state.upper() not in {"PENDING", "APPROVED", "REJECTED"}:
+            raise HTTPException(status_code=400, detail="Unsupported approval state.")
+        return store.list_approvals(state, max(1, min(limit, 200)))
+
+    @app.post("/v1/approvals/{approval_id}/decision", dependencies=auth)
+    def decide_approval(approval_id: str, decision: ApprovalDecision) -> dict[str, str]:
+        existing = store.get_approval(approval_id)
+        if existing is None:
+            raise HTTPException(status_code=404, detail="Approval request not found.")
+        updated = store.decide_approval(
+            approval_id, decision.approved, decision.decided_by, decision.reason
+        )
+        if not updated:
+            raise HTTPException(status_code=409, detail="Approval has already been decided.")
+        return {"approval_id": approval_id, "status": "APPROVED" if decision.approved else "REJECTED"}
+
+    return app
+
+
+
+def main() -> None:
+    import uvicorn
+
+    cfg = Settings.from_env()
+    uvicorn.run(create_app(cfg), host=cfg.api_host, port=cfg.api_port)
+
+
+if __name__ == "__main__":
+    main()
