@@ -10,7 +10,7 @@ It is project-maintenance guidance, not part of the runtime engine.
 1. `AGENTS.md` — working procedure.
 2. `BOUNDS.md` — constraints and owner-only decisions.
 3. `PLAN.md` — current project state and next approved scope.
-4. `README.md` — user-facing installation and operation.
+4. `README.md` — project overview, boundaries, and quick start; `README-dev.md` — developer and integration reference. Keep development details out of `README.md`.
 5. `agent_skill/SKILL.md` — upstream-agent integration contract.
 6. Relevant source files and tests for the requested change.
 
