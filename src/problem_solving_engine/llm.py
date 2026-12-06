@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import json
-from typing import Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 from pydantic import BaseModel
 
 from .config import Settings
+
+if TYPE_CHECKING:
+    from litellm.types.utils import Choices, ModelResponse
 
 T = TypeVar("T", bound=BaseModel)
 
@@ -119,7 +122,9 @@ class LiteLLMClient:
                 timeout=self.settings.timeout_seconds,
                 **provider_params,
             )
-            content = response.choices[0].message.content
+            # The synchronous, non-streaming call returns message choices.
+            choice = cast("Choices", cast("ModelResponse", response).choices[0])
+            content = choice.message.content
             if not isinstance(content, str):
                 raise LLMError("The configured model returned non-text message content.")
             return schema.model_validate(json.loads(content))

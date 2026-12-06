@@ -8,7 +8,7 @@ from .approval import ApprovalBroker
 from .config import Settings
 from .engine import ProblemSolvingEngine, TaskPersistenceError
 from .llm import LiteLLMClient
-from .models import TaskInput, TaskRecord, TaskStatus, utc_now
+from .models import TaskInput, TaskRecord, TaskStatus
 from .store import TaskStore
 from .tools import build_default_registry
 
@@ -51,7 +51,9 @@ class AgentTaskService:
         for task in received:
             self._enqueue(task.task_input, task.task_id, task.source_agent)
 
-    def submit(self, task_input: TaskInput, task_id: str, source_agent: str = "unspecified") -> None:
+    def submit(
+        self, task_input: TaskInput, task_id: str, source_agent: str = "unspecified"
+    ) -> None:
         self.store.receive(TaskRecord(
             task_id=task_id, task_input=task_input, source_agent=source_agent,
             status=TaskStatus.RECEIVED,

@@ -9,7 +9,9 @@ import httpx
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(prog="ps-agent", description="Agent client for Problem Solving Engine")
+    parser = argparse.ArgumentParser(
+        prog="ps-agent", description="Agent client for Problem Solving Engine"
+    )
     parser.add_argument("--url", default=os.getenv("PSE_AGENT_API_URL", "http://127.0.0.1:8765"))
     parser.add_argument("--token", default=os.getenv("PSE_AGENT_API_TOKEN", ""))
     sub = parser.add_subparsers(dest="command", required=True)

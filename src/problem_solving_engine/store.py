@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-import json
 import sqlite3
+from datetime import UTC
 from pathlib import Path
 from typing import Any
 
@@ -117,28 +117,33 @@ class TaskStore:
         return [TaskRecord.model_validate_json(row["payload"]) for row in rows]
 
     def create_approval(self, approval_id: str, task_id: str, prompt: str) -> None:
-        from datetime import datetime, timezone
-        now = datetime.now(timezone.utc).isoformat()
+        from datetime import datetime
+        now = datetime.now(UTC).isoformat()
         with self._connect() as con:
             con.execute(
-                "INSERT INTO approvals(approval_id,task_id,prompt,status,created_at) VALUES(?,?,?,?,?)",
+                "INSERT INTO approvals(approval_id,task_id,prompt,status,created_at)"
+                " VALUES(?,?,?,?,?)",
                 (approval_id, task_id, prompt, "PENDING", now),
             )
 
-    def decide_approval(self, approval_id: str, approved: bool, decided_by: str, reason: str = "") -> bool:
-        from datetime import datetime, timezone
+    def decide_approval(
+        self, approval_id: str, approved: bool, decided_by: str, reason: str = ""
+    ) -> bool:
+        from datetime import datetime
         with self._connect() as con:
             cur = con.execute(
                 "UPDATE approvals SET status=?, decision_by=?, decision_reason=?, decided_at=? "
                 "WHERE approval_id=? AND status='PENDING'",
                 ("APPROVED" if approved else "REJECTED", decided_by, reason,
-                 datetime.now(timezone.utc).isoformat(), approval_id),
+                 datetime.now(UTC).isoformat(), approval_id),
             )
             return cur.rowcount == 1
 
     def get_approval(self, approval_id: str) -> dict[str, Any] | None:
         with self._connect() as con:
-            row = con.execute("SELECT * FROM approvals WHERE approval_id=?", (approval_id,)).fetchone()
+            row = con.execute(
+                "SELECT * FROM approvals WHERE approval_id=?", (approval_id,)
+            ).fetchone()
         return dict(row) if row else None
 
     def list_approvals(self, status: str = "PENDING", limit: int = 100) -> list[dict[str, Any]]:

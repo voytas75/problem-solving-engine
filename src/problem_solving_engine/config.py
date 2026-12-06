@@ -31,7 +31,7 @@ class Settings:
     approver_api_token: str = ""
 
     @classmethod
-    def from_env(cls) -> "Settings":
+    def from_env(cls) -> Settings:
         load_dotenv()
         read_directory = os.getenv("PSE_READ_DIR", "").strip()
         azure_deployment = os.getenv("AZURE_OPENAI_DEPLOYMENT", "")

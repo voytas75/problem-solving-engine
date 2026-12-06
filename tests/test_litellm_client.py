@@ -1,12 +1,12 @@
+import sys
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
-import sys
 
 import pytest
 from pydantic import BaseModel
 
 from problem_solving_engine.config import Settings
-from problem_solving_engine.llm import LLMError, LiteLLMClient
+from problem_solving_engine.llm import LiteLLMClient, LLMError
 
 
 class SampleOutput(BaseModel):
@@ -46,7 +46,7 @@ def install_fake_litellm(monkeypatch, response_content: str = '{"result":"ok"}')
         )
 
     module = ModuleType("litellm")
-    module.completion = completion
+    module.__dict__["completion"] = completion
     monkeypatch.setitem(sys.modules, "litellm", module)
     return captured
 
@@ -74,6 +74,29 @@ def test_foundry_uses_same_litellm_completion_interface(monkeypatch) -> None:
     assert captured["api_base"] == "https://resource.services.ai.azure.com/models"
     assert captured["api_key"] == "foundry-key"
     assert "api_version" not in captured
+
+
+@pytest.mark.parametrize("model", ["azure/sol-deployment", "azure_ai/foundry-deployment"])
+@pytest.mark.parametrize("content", ['{"result":"ok"}', None])
+def test_non_streaming_sdk_response(
+    monkeypatch: pytest.MonkeyPatch, model: str, content: str | None
+) -> None:
+    monkeypatch.setenv("LITELLM_LOCAL_MODEL_COST_MAP", "True")
+    import litellm
+    from litellm.types.utils import ModelResponse
+
+    def complete(**_: object) -> ModelResponse:
+        return ModelResponse(
+            choices=[{"index": 0, "message": {"role": "assistant", "content": content}}]
+        )
+
+    monkeypatch.setattr(litellm, "completion", complete)
+    client = LiteLLMClient(make_settings(model))
+    if content is None:
+        with pytest.raises(LLMError, match="non-text message content"):
+            client.complete_json("system", "user", SampleOutput)
+    else:
+        assert client.complete_json("system", "user", SampleOutput).result == "ok"
 
 
 def test_unknown_provider_is_rejected() -> None:

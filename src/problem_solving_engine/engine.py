@@ -2,14 +2,14 @@ from __future__ import annotations
 
 import json
 import uuid
-from typing import Callable
+from collections.abc import Callable
+
+from pydantic import BaseModel, Field
 
 from .config import Settings
 from .llm import LiteLLMClient
-from .models import (
-    Analysis, Plan, StepResult, TaskInput, TaskRecord, TaskStatus, Validation
-)
-from .prompts import ANALYSIS_SYSTEM, PLAN_SYSTEM, VALIDATION_SYSTEM, ESCALATION_SYSTEM
+from .models import Analysis, Plan, StepResult, TaskInput, TaskRecord, TaskStatus, Validation
+from .prompts import ANALYSIS_SYSTEM, ESCALATION_SYSTEM, PLAN_SYSTEM, VALIDATION_SYSTEM
 from .store import TaskStore
 from .tools import ToolExecutionResult, ToolRegistry
 
@@ -257,9 +257,6 @@ class ProblemSolvingEngine:
                 "Unverified: " + "; ".join(validation.unverified_criteria),
             ]
         return "\n".join(lines)
-
-
-from pydantic import BaseModel, Field
 
 
 class _Review(BaseModel):

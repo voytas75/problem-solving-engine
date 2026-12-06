@@ -4,15 +4,13 @@ import hmac
 import uuid
 import warnings
 from contextlib import ExitStack, asynccontextmanager
-
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, Header, HTTPException, status
-
-from .execution_guard import execution_guard
 from pydantic import BaseModel
 
 from .config import Settings
+from .execution_guard import execution_guard
 from .models import AgentTaskRequest, ApprovalDecision, TaskStatus
 from .service import AgentTaskService
 from .store import TaskStore
@@ -135,7 +133,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
         if not updated:
             raise HTTPException(status_code=409, detail="Approval has already been decided.")
-        return {"approval_id": approval_id, "status": "APPROVED" if decision.approved else "REJECTED"}
+        return {
+            "approval_id": approval_id,
+            "status": "APPROVED" if decision.approved else "REJECTED",
+        }
 
     return app
 

@@ -2,7 +2,6 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-
 from fastapi.testclient import TestClient
 
 from problem_solving_engine.api import create_app
@@ -55,7 +54,8 @@ def test_api_requires_bearer_token(tmp_path: Path) -> None:
     client = TestClient(create_app(make_settings(tmp_path)))
     assert client.get("/health").status_code == 200
     assert client.get("/v1/tasks").status_code == 401
-    assert client.get("/v1/tasks", headers={"Authorization": "Bearer test-secret"}).status_code == 200
+    response = client.get("/v1/tasks", headers={"Authorization": "Bearer test-secret"})
+    assert response.status_code == 200
 
 
 def test_submit_returns_task_id_and_persists_receipt(tmp_path: Path) -> None:
