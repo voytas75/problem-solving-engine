@@ -17,6 +17,12 @@ Routine tests use fake providers: no Azure keys or live calls are needed. Run `p
 
 ## Code map
 
+Set `PSE_READ_DIR` to a dedicated, trusted input directory with no secrets or runtime
+files. Unset disables `read_text_file`; hidden paths and links are rejected. `PSE_WORKDIR`
+still sets the process working directory. Children receive only the platform default
+`PATH`; interpreters outside it require an explicitly allow-listed absolute path.
+This does not isolate the child from files or network access available to its OS account.
+
 Local readiness: `ps-engine doctor --mode cli` or `ps-engine doctor --mode api`.
 The command reports `OK`, `WARN`, `FAIL`, or `SKIP` and exits with code 1 on any
 `FAIL`. It does not create a database, run tasks, or verify Azure credentials.

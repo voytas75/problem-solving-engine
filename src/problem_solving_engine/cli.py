@@ -75,7 +75,8 @@ def _run(args: argparse.Namespace, settings: Settings, store: TaskStore) -> None
             llm=llm,
             store=store,
             tools=build_default_registry(
-                settings.allowed_executables, settings.working_directory
+                settings.allowed_executables, settings.working_directory,
+                read_directory=settings.read_directory,
             ),
             approval_callback=_approval,
         )

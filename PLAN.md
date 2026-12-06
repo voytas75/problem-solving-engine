@@ -43,7 +43,33 @@
    completed the task with one approval and one transport call. The matrix passed
    58 tests each on Python 3.13 and 3.14, offline.
 
+### P0-C — optional split-token approval authorization (implemented locally)
+
+- Today `PSE_AGENT_API_TOKEN` authorizes both task submission and approval
+  decisions. A caller-supplied `decided_by` is not authenticated identity.
+- Proposed additive configuration: `PSE_APPROVER_API_TOKEN`. In split mode,
+  the agent token can submit and read tasks; the distinct operator token can
+  list approvals and decide them. Wrong role returns 403; absent or invalid
+  credentials return 401. Reject identical tokens before API startup. Preserve
+  routes, request/response bodies and SQLite schema. Do not claim per-task
+  authorization, verified human identity, or durable approval-to-argument binding.
+- Migration: keep the current single-token mode initially for compatibility,
+  with an explicit warning that it does not provide independent approval.
+  Opt into split mode by configuring a separate operator secret and switching
+  approval clients to it. Do not pass secrets on the command line; do not log
+  token values. No production configuration change is part of this proposal.
+- Acceptance: agent cannot list or decide approvals in split mode, operator
+  cannot submit tasks, denied decisions leave the approval unchanged, a valid
+  operator decision succeeds, and concurrent decisions still have one winner.
+  Also cover legacy mode, equal-token startup rejection, and unchanged `/health`.
+- Alternative: require split mode immediately. Prefer it if an untrusted agent
+  already holds the shared token and independent approval is required now;
+  this is a breaking configuration migration and needs explicit approval.
+
 ## Current objective
+
+P0-B (local): file reads require `PSE_READ_DIR` and reject links and hidden paths.
+Child processes receive only the platform default `PATH` from PSE. This is not OS isolation.
 
 Develop a reliable, Azure-backed Problem Solving Engine using LiteLLM as the provider abstraction, with a controlled
 operational interface for Hermes/OpenClaw. Keep project-maintenance instructions

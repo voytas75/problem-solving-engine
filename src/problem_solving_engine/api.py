@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hmac
 import uuid
+import warnings
 from contextlib import ExitStack, asynccontextmanager
 
 from typing import Annotated
@@ -27,6 +28,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     cfg = settings or Settings.from_env()
     if not cfg.agent_api_token:
         raise RuntimeError("PSE_AGENT_API_TOKEN must be configured before starting the agent API.")
+    if cfg.approver_api_token and cfg.approver_api_token == cfg.agent_api_token:
+        raise RuntimeError("Agent and approver tokens must differ.")
+    if not cfg.approver_api_token:
+        warnings.warn("Shared API token mode: approvals are not independent.", stacklevel=2)
     with ExitStack() as startup:
         path = startup.enter_context(execution_guard(cfg.database_path))
         store = TaskStore(path)
@@ -54,16 +59,29 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.state.service = service
 
-    def authenticate(authorization: Annotated[str | None, Header()] = None) -> None:
-        expected = f"Bearer {cfg.agent_api_token}"
-        if authorization is None or not hmac.compare_digest(authorization, expected):
+    def authenticate(authorization: Annotated[str | None, Header()] = None) -> str:
+        presented = (authorization or "").encode()
+        agent = hmac.compare_digest(presented, f"Bearer {cfg.agent_api_token}".encode())
+        operator = hmac.compare_digest(presented, f"Bearer {cfg.approver_api_token}".encode())
+        if not agent and not (cfg.approver_api_token and operator):
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Invalid or missing bearer token.",
                 headers={"WWW-Authenticate": "Bearer"},
             )
 
-    auth = [Depends(authenticate)]
+        return "agent" if agent else "operator"
+
+    def task_role(role: str = Depends(authenticate)) -> None:
+        if role != "agent":
+            raise HTTPException(status_code=403, detail="Agent token required.")
+
+    def approval_role(role: str = Depends(authenticate)) -> None:
+        if cfg.approver_api_token and role != "operator":
+            raise HTTPException(status_code=403, detail="Approver token required.")
+
+    auth = [Depends(task_role)]
+    approval_auth = [Depends(approval_role)]
 
     @app.get("/health")
     def health() -> dict[str, str]:
@@ -101,13 +119,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status_code=404, detail="Task not found.")
         return task.model_dump(mode="json")
 
-    @app.get("/v1/approvals", dependencies=auth)
+    @app.get("/v1/approvals", dependencies=approval_auth)
     def list_approvals(state: str = "PENDING", limit: int = 100) -> list[dict]:
         if state.upper() not in {"PENDING", "APPROVED", "REJECTED"}:
             raise HTTPException(status_code=400, detail="Unsupported approval state.")
         return store.list_approvals(state, max(1, min(limit, 200)))
 
-    @app.post("/v1/approvals/{approval_id}/decision", dependencies=auth)
+    @app.post("/v1/approvals/{approval_id}/decision", dependencies=approval_auth)
     def decide_approval(approval_id: str, decision: ApprovalDecision) -> dict[str, str]:
         existing = store.get_approval(approval_id)
         if existing is None:

@@ -80,7 +80,7 @@ def test_positive_model_cannot_override_execution(tmp_path, monkeypatch, outcome
         process.side_effect = FileNotFoundError('no executable')
     monkeypatch.setattr(subprocess, 'run', process)
     store = TaskStore(tmp_path / 'tasks.db')
-    registry = build_default_registry(('python',), tmp_path)
+    registry = build_default_registry(('python',), tmp_path, read_directory=tmp_path)
     later = Mock(return_value='later result')
     registry.register(ToolSpec('later_tool', 'Test-only later step', later))
     approval = Mock(

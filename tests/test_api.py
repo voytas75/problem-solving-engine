@@ -1,9 +1,41 @@
+from dataclasses import replace
 from pathlib import Path
+
+import pytest
 
 from fastapi.testclient import TestClient
 
 from problem_solving_engine.api import create_app
 from problem_solving_engine.config import Settings
+from problem_solving_engine.store import TaskStore
+
+
+def test_split_tokens(tmp_path):
+    cfg = replace(make_settings(tmp_path), approver_api_token='operator-fixture')
+    agent = {'Authorization': 'Bearer test-secret'}
+    operator = {'Authorization': 'Bearer operator-fixture'}
+    path = '/v1/approvals/fixture/decision'
+    body = {'approved': True, 'decided_by': 'fixture'}
+    with TestClient(create_app(cfg)) as client:
+        store = TaskStore(cfg.database_path)
+        store.create_approval('fixture', 'task', 'fixture')
+        assert client.get('/health').status_code == 200
+        assert client.get('/v1/approvals').status_code == 401
+        assert client.get('/v1/tasks', headers=agent).status_code == 200
+        assert client.post('/v1/tasks', headers=operator, json={}).status_code == 403
+        assert client.get('/v1/approvals', headers=agent).status_code == 403
+        assert client.post(path, headers=agent, json=body).status_code == 403
+        assert len(store.list_approvals('PENDING')) == 1
+        assert client.get('/v1/approvals', headers=operator).status_code == 200
+        assert client.post(path, headers=operator, json=body).status_code == 200
+        assert client.post(path, headers=operator, json=body).status_code == 409
+
+
+def test_equal_tokens_fail_before_database_creation(tmp_path):
+    cfg = make_settings(tmp_path)
+    with pytest.raises(RuntimeError, match='tokens must differ'):
+        create_app(replace(cfg, approver_api_token=cfg.agent_api_token))
+    assert not list(tmp_path.iterdir())
 
 
 def make_settings(tmp_path: Path) -> Settings:

@@ -22,6 +22,7 @@ from problem_solving_engine.tools import build_default_registry
 def test_terminal_commit_failure(tmp_path, monkeypatch, persistent, via_api):
     path = tmp_path / 'isolated.db'
     settings = replace(Settings.from_env(), database_path=path, working_directory=tmp_path,
+                       read_directory=tmp_path,
                        agent_api_token='test-token', allowed_executables=('test-command',))
     (tmp_path / 'sample').write_text('prior result', encoding='utf-8')
     attempts = []
@@ -90,7 +91,7 @@ def test_terminal_commit_failure(tmp_path, monkeypatch, persistent, via_api):
     else:
         task_id = 'direct'
         engine = ProblemSolvingEngine(settings, model, store,
-            build_default_registry(settings.allowed_executables, tmp_path),
+            build_default_registry(settings.allowed_executables, tmp_path, read_directory=tmp_path),
             approval_callback=lambda *_: True)
         if persistent:
             with pytest.raises(TaskPersistenceError) as raised:

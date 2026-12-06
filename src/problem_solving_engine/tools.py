@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import os
+import stat
 import subprocess
 from collections.abc import Callable
+from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -69,20 +72,45 @@ class ToolRegistry:
 
 
 def build_default_registry(
-    allowed_executables: tuple[str, ...], working_directory: Path
+    allowed_executables: tuple[str, ...], working_directory: Path,
+    *, read_directory: Path | None = None,
 ) -> ToolRegistry:
     registry = ToolRegistry()
 
     def read_text_file(args: dict[str, Any]) -> str:
         relative = Path(str(args["path"]))
-        target = (working_directory / relative).resolve()
-        if working_directory not in target.parents and target != working_directory:
+        if relative.is_absolute() or not relative.parts or ".." in relative.parts:
             raise ValueError("Path traversal is not allowed.")
-        if not target.is_file():
-            raise FileNotFoundError(target)
-        if target.stat().st_size > 2_000_000:
+        if read_directory is None:
+            raise PermissionError("Set PSE_READ_DIR to a dedicated input directory.")
+        if os.open not in os.supports_dir_fd or not hasattr(os, "O_NOFOLLOW"):
+            raise PermissionError("Safe directory-relative reads are unavailable.")
+        if any(part.startswith(".") for part in relative.parts):
+            raise PermissionError("Hidden input paths are not allowed.")
+        try:
+            with ExitStack() as stack:
+                root = read_directory.absolute()
+                flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+                parent = os.open(root.anchor, flags)
+                stack.callback(os.close, parent)
+                for part in (*root.parts[1:], *relative.parts[:-1]):
+                    if part == "..":
+                        raise PermissionError("Invalid input directory.")
+                    parent = os.open(part, flags, dir_fd=parent)
+                    stack.callback(os.close, parent)
+                fd = os.open(relative.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
+                             dir_fd=parent)
+                stack.callback(os.close, fd)
+                metadata = os.fstat(fd)
+                if not stat.S_ISREG(metadata.st_mode) or metadata.st_nlink != 1:
+                    raise PermissionError("Input must be a regular file without hard links.")
+                with os.fdopen(fd, "rb", closefd=False) as source:
+                    data = source.read(2_000_001)
+        except OSError:
+            raise PermissionError("Input could not be opened safely.") from None
+        if len(data) > 2_000_000:
             raise ValueError("File exceeds 2 MB limit.")
-        return target.read_text(encoding="utf-8", errors="replace")
+        return data.decode("utf-8", errors="replace")
 
     def run_process(args: dict[str, Any]) -> ToolExecutionResult:
         executable = str(args["executable"])
@@ -99,6 +127,7 @@ def build_default_registry(
             completed = subprocess.run(
                 [executable, *arguments],
                 cwd=working_directory,
+                env={"PATH": os.defpath},
                 capture_output=True,
                 text=True,
                 errors="replace",
@@ -121,7 +150,7 @@ def build_default_registry(
 
     registry.register(ToolSpec(
         name="read_text_file",
-        description="Read a UTF-8 text file under the configured working directory. "
+        description="Read a UTF-8 text file under the explicitly configured input directory. "
                     "Arguments: {path: relative_path}. Read-only.",
         handler=read_text_file,
         requires_approval=False,

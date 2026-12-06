@@ -27,10 +27,13 @@ class Settings:
     approval_timeout_seconds: int
     api_host: str
     api_port: int
+    read_directory: Path | None = None
+    approver_api_token: str = ""
 
     @classmethod
     def from_env(cls) -> "Settings":
         load_dotenv()
+        read_directory = os.getenv("PSE_READ_DIR", "").strip()
         azure_deployment = os.getenv("AZURE_OPENAI_DEPLOYMENT", "")
         legacy_model = os.getenv("LLM_MODEL", "")
         model = os.getenv("PSE_LLM_MODEL", "") or (
@@ -68,4 +71,6 @@ class Settings:
             approval_timeout_seconds=max(30, int(os.getenv("PSE_APPROVAL_TIMEOUT_SECONDS", "900"))),
             api_host=os.getenv("PSE_API_HOST", "127.0.0.1"),
             api_port=int(os.getenv("PSE_API_PORT", "8765")),
+            read_directory=Path(read_directory).absolute() if read_directory else None,
+            approver_api_token=os.getenv("PSE_APPROVER_API_TOKEN", ""),
         )

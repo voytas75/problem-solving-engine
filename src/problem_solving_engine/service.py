@@ -87,6 +87,7 @@ class AgentTaskService:
                 tools=build_default_registry(
                     self.settings.allowed_executables,
                     self.settings.working_directory,
+                    read_directory=self.settings.read_directory,
                 ),
                 approval_callback=self.approvals.request,
             )
