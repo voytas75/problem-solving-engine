@@ -20,7 +20,17 @@
    one OS lock per local SQLite database and atomic `RECEIVED → ANALYZING` claim.
    Independent-process tests must prove one startup owner, one claim, no worker
    invocation after an unconfirmed claim, and no replay of interrupted execution.
-2. [Typed Tool Registry](docs/V1.3_TYPED_TOOLS.md): one read-only DNS fixture pilot
+2. **`ps-engine doctor` (approved, pending stage 1):** offline, read-only readiness
+   diagnostics for `--mode cli` and `--mode api`. Distinguish `OK`, `WARN`, `FAIL`
+   and `SKIP`; show the cause and next action without revealing configuration values.
+   Check Python, LiteLLM import, provider route and required settings, `.env`
+   permissions, existing SQLite schema via read-only connection, and executor lock
+   state. Report Azure connectivity as `SKIP`; do not run tasks or change `/health`.
+   Acceptance: no network, no task/lock/database creation, no configuration writes,
+   and no secret disclosure in successful or failed checks. Tests cover a missing
+   first-run database, bad schema, missing API token (API only), and a held lock
+   (normal for an active service; blocks a second executor). Exit nonzero for `FAIL`.
+3. [Typed Tool Registry](docs/V1.3_TYPED_TOOLS.md): one read-only DNS fixture pilot
    with injected transport, server-side validation and independent result checks.
    Denials and invalid arguments must not reach transport; missing evidence must
    prevent success. Preserve the default profile, `run_process`, API and SQLite schema.
