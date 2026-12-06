@@ -154,12 +154,14 @@ class ProblemSolvingEngine:
                         )
                     else:
                         succeeded, output, error = True, result, ""
+                    evidence = ["Matched expected fixture" if prepared else
+                                f"Tool output captured for {step.step_id}"]
+                    if approval_needed:
+                        evidence.append("Engine confirmed required approval before execution.")
                     task.step_results.append(StepResult(
                         step_id=step.step_id, tool_name=spec.name,
                         status="SUCCEEDED" if succeeded else "FAILED",
-                        output=output, error=error,
-                        evidence=["Matched expected fixture" if prepared else
-                                  f"Tool output captured for {step.step_id}"],
+                        output=output, error=error, evidence=evidence,
                     ))
                 except Exception as exc:  # tool boundary: record failure before stopping
                     task.step_results.append(StepResult(

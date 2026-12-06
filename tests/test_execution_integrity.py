@@ -1,3 +1,4 @@
+import json
 import subprocess
 import sys
 from dataclasses import replace
@@ -95,6 +96,10 @@ def test_positive_model_cannot_override_execution(tmp_path, monkeypatch, outcome
     assert persisted.step_results[0].status == 'SUCCEEDED'
     assert persisted.step_results[0].output == 'ok'
     if outcome == 0:
+        validation_input = json.loads(llm.complete_json.call_args.args[1])
+        result = validation_input['execution_results'][1]
+        assert result['step_id'] == 'process'
+        assert 'Engine confirmed required approval before execution.' in result['evidence']
         later.assert_called_once_with({})
         assert persisted.step_results[2].status == 'SUCCEEDED'
         assert task.validation is not None and task.validation.passed
@@ -102,6 +107,8 @@ def test_positive_model_cannot_override_execution(tmp_path, monkeypatch, outcome
         assert any('later_tool' in call.args[1] for call in approval.call_args_list)
     else:
         later.assert_not_called()
+        if outcome == 'denied':
+            assert not persisted.step_results[1].evidence
         assert len(persisted.step_results) == 2
         assert all('later_tool' not in call.args[1] for call in approval.call_args_list)
         assert any('run_process' in call.args[1] for call in approval.call_args_list)

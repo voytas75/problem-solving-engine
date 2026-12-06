@@ -67,7 +67,10 @@ def test_fixture_flow(tmp_path, case):
     assert 'synthetic private detail' not in saved.model_dump_json()
     if case == 'ok':
         assert transport.call_args.args[0].name == 'health.example.test'
-        assert saved.step_results[0].evidence == ['Matched expected fixture']
+        assert saved.step_results[0].evidence == [
+            'Matched expected fixture',
+            'Engine confirmed required approval before execution.',
+        ]
 
 
 def test_parallel_preparation_keeps_arguments_separate():
@@ -146,7 +149,10 @@ def test_two_processes_execute_shared_fixture_once(tmp_path, monkeypatch):
         saved = TaskStore(path).get('shared')
         assert saved is not None and saved.status == TaskStatus.COMPLETED
         assert len(saved.step_results) == 1
-        assert saved.step_results[0].evidence == ['Matched expected fixture']
+        assert saved.step_results[0].evidence == [
+            'Matched expected fixture',
+            'Engine confirmed required approval before execution.',
+        ]
     finally:
         for worker in workers:
             if worker.is_alive():

@@ -68,6 +68,15 @@
 
 ## Current objective
 
+Manual split-role acceptance: agent decision returned 403 without changing PENDING;
+operator returned APPROVED; `read_text_file` returned the expected marker. The task
+was ESCALATED because validation did not receive evidence of approval. Local fix:
+the engine adds per-step evidence after passing the approval gate and invoking
+the tool. No schema or approval-policy change. Operator-reported live retest
+`dd5b91a8-0008-4ed9-8141-f824ff748976`: COMPLETED, validation passed, expected
+marker returned and engine approval evidence present. The step result does not
+independently record the executed path or attest to audit-log completeness.
+
 P0-B (local): file reads require `PSE_READ_DIR` and reject links and hidden paths.
 Child processes receive only the platform default `PATH` from PSE. This is not OS isolation.
 
