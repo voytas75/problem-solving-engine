@@ -1,16 +1,42 @@
 from __future__ import annotations
 
 import subprocess
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
+
+
+@dataclass(frozen=True)
+class ToolExecutionResult:
+    exit_code: int | None = None
+    stdout: str = ""
+    stderr: str = ""
+    timeout: bool = False
+    execution_error: str = ""
+
+    @property
+    def success(self) -> bool:
+        return self.exit_code == 0 and not self.timeout and not self.execution_error
+
+    def legacy_output(self) -> str:
+        output = (self.stdout + "\n" + self.stderr).strip()[:20000]
+        if self.exit_code is None:
+            return output
+        return f"exit_code={self.exit_code}\n{output}"
+
+
+def _captured_text(value: str | bytes | None) -> str:
+    if isinstance(value, bytes):
+        return value.decode(errors="replace")
+    return value or ""
 
 
 @dataclass(frozen=True)
 class ToolSpec:
     name: str
     description: str
-    handler: Callable[[dict[str, Any]], str]
+    handler: Callable[[dict[str, Any]], str | ToolExecutionResult]
     requires_approval: bool = True
 
 
@@ -51,7 +77,7 @@ def build_default_registry(
             raise ValueError("File exceeds 2 MB limit.")
         return target.read_text(encoding="utf-8", errors="replace")
 
-    def run_process(args: dict[str, Any]) -> str:
+    def run_process(args: dict[str, Any]) -> ToolExecutionResult:
         executable = str(args["executable"])
         arguments = args.get("arguments", [])
         if executable not in allowed_executables:
@@ -62,17 +88,29 @@ def build_default_registry(
             raise ValueError("arguments must be a list of strings.")
         if len(arguments) > 40:
             raise ValueError("Too many process arguments.")
-        completed = subprocess.run(
-            [executable, *arguments],
-            cwd=working_directory,
-            capture_output=True,
-            text=True,
-            timeout=120,
-            check=False,
-            shell=False,
+        try:
+            completed = subprocess.run(
+                [executable, *arguments],
+                cwd=working_directory,
+                capture_output=True,
+                text=True,
+                errors="replace",
+                timeout=120,
+                check=False,
+                shell=False,
+            )
+        except subprocess.TimeoutExpired as exc:
+            return ToolExecutionResult(
+                stdout=_captured_text(exc.stdout),
+                stderr=_captured_text(exc.stderr),
+                timeout=True,
+                execution_error=f"TimeoutExpired: {exc}",
+            )
+        except (OSError, ValueError) as exc:
+            return ToolExecutionResult(execution_error=f"{type(exc).__name__}: {exc}")
+        return ToolExecutionResult(
+            exit_code=completed.returncode, stdout=completed.stdout, stderr=completed.stderr,
         )
-        output = (completed.stdout + "\n" + completed.stderr).strip()
-        return f"exit_code={completed.returncode}\n{output[:20000]}"
 
     registry.register(ToolSpec(
         name="read_text_file",

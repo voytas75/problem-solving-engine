@@ -11,7 +11,7 @@ from .models import (
 )
 from .prompts import ANALYSIS_SYSTEM, PLAN_SYSTEM, VALIDATION_SYSTEM, ESCALATION_SYSTEM
 from .store import TaskStore
-from .tools import ToolRegistry
+from .tools import ToolExecutionResult, ToolRegistry
 
 
 class ProblemSolvingEngine:
@@ -126,19 +126,33 @@ class ProblemSolvingEngine:
                             self.store.save(task)
                             return task
                     self._save(task, TaskStatus.EXECUTING)
-                    output = spec.handler(call.arguments)
+                    result = spec.handler(call.arguments)
+                    if isinstance(result, ToolExecutionResult):
+                        succeeded = result.success
+                        output = result.legacy_output()
+                        error = "" if succeeded else (
+                            result.execution_error or f"Process exit code: {result.exit_code}"
+                        )
+                    else:
+                        succeeded, output, error = True, result, ""
                     task.step_results.append(StepResult(
                         step_id=step.step_id, tool_name=spec.name,
-                        status="SUCCEEDED", output=output,
+                        status="SUCCEEDED" if succeeded else "FAILED",
+                        output=output, error=error,
                         evidence=[f"Tool output captured for {step.step_id}"],
                     ))
-                except Exception as exc:  # tool boundary: record failure and continue to review
+                except Exception as exc:  # tool boundary: record failure before stopping
                     task.step_results.append(StepResult(
                         step_id=step.step_id,
                         tool_name=call.tool_name,
                         status="FAILED",
                         error=f"{type(exc).__name__}: {exc}",
                     ))
+                if task.step_results[-1].status == "FAILED":
+                    task.status = TaskStatus.FAILED
+                    task.final_report = self._build_report(task)
+                    self.store.save(task)
+                    return task
                 self.store.save(task)
 
             self._save(task, TaskStatus.VALIDATING)
@@ -153,9 +167,13 @@ class ProblemSolvingEngine:
                 json.dumps(validation_input, ensure_ascii=False),
                 Validation,
             )
-            if task.validation.passed and all(
+            execution_passed = len(task.step_results) == len(task.plan.steps) and all(
                 r.status == "SUCCEEDED" for r in task.step_results
-            ):
+            )
+            if not execution_passed:
+                task.status = TaskStatus.FAILED
+                task.final_report = self._build_report(task)
+            elif task.validation.passed:
                 self._save(task, TaskStatus.COMPLETED)
                 task.final_report = self._build_report(task)
             else:
@@ -203,7 +221,7 @@ class ProblemSolvingEngine:
             "Wyniki kroków:",
         ]
         lines.extend(
-            f"- {r.step_id}: {r.status} — {r.output or r.error}"
+            f"- {r.step_id}: {r.status} — {r.error or r.output}"
             for r in task.step_results
         )
         if validation:
